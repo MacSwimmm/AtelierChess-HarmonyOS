@@ -1,14 +1,19 @@
 /**
  * Atelier Chess（格弈）主页面
- * 设计语言：SwissPoster（强网格/2px黑线/超大海报字） + Risograph（网点/套印标/双向硬阴影） + HarmonyOS Liquid Glass（底部悬浮胶囊与着墨磨砂弹层）
+ * 视觉体系：Cinematic 电影暗场极简留白 × HarmonyOS 高通透沉静光感液态玻璃
  * 核心功能：
- * 1. 人机对弈（内置原生编译 Stockfish 11 C++ 引擎，5 档棋力 + 实时局面评估 + 走法提示）
- * 2. 同机双人对弈（一台手机面对面下棋：黑方 HUD 与黑方棋子自动旋转 180°，支持随时切换经典同向）
+ * 1. 人机对弈（内置原生 Stockfish 11 C++ 引擎，5 档棋力 + 实时评估 + 走法提示箭头）
+ * 2. 同机双人对弈（一台手机面对面 180° 下棋，上方黑方信息栏、黑棋与升变弹层自动倒置）
  */
 import { curves, display, uiMaterial } from '@kit.ArkUI';
 import { ChessBoardCanvas } from '../components/ChessBoardCanvas';
-import { FloatingLiquidGlassDock, GlassDockAction } from '../components/LiquidGlassDock';
-import { HalftoneBed, RegistrationMark, RisoBlockButton } from '../components/RisoDecorations';
+import { CinematicBackdrop } from '../components/CinematicBackdrop';
+import {
+  CinematicGoldButton,
+  FloatingLiquidGlassDock,
+  GlassDockAction,
+  LiquidGlassPillButton
+} from '../components/LiquidGlassDock';
 import { ChessEngine } from '../engine/ChessEngine';
 import {
   AI_DIFFICULTY_PRESETS,
@@ -50,14 +55,14 @@ struct Index {
   @StorageProp('topSafePx') topSafePx: number = 0;
   @StorageProp('bottomSafePx') bottomSafePx: number = 0;
 
-  // 页面导航与模式配置
+  // 页面与模式状态
   @State private currentScreen: ScreenView = 'home';
   @State private gameMode: GameMode = 'ai';
-  @State private selectedDifficultyIdx: number = 2; // 默认 LV.03 俱乐部
+  @State private selectedDifficultyIdx: number = 2; // 默认俱乐部
   @State private humanColor: PieceColor = 'w';
   @State private tabletopOrientation: TabletopOrientation = 'face_to_face';
 
-  // 棋局状态（驱动 Canvas 与 HUD 响应式刷新）
+  // 棋局核心状态
   private engine: ChessEngine = new ChessEngine();
   @State private boardVersion: number = 0;
   @State private boardMatrix: (Piece | undefined)[][] = [];
@@ -90,21 +95,25 @@ struct Index {
   @State private showSettingsSheet: boolean = false;
   @State private showResultSheet: boolean = false;
 
-  // 响应式棋盘边长（vp）
-  @State private boardSizeVp: number = 340;
+  // 响应式棋盘尺寸
+  @State private boardSizeVp: number = 344;
   private moveListScroller: Scroller = new Scroller();
 
-  // 鸿蒙原生着墨液态玻璃材质（用于弹层）
+  // 鸿蒙原生液态玻璃材质实例
+  private cardGlassMaterial: uiMaterial.ImmersiveMaterial | undefined = buildHarmonyLiquidGlass(
+    uiMaterial.ImmersiveStyle.THIN,
+    AtelierPalette.GLASS_CLEAR_FILL,
+    false
+  );
   private sheetGlassMaterial: uiMaterial.ImmersiveMaterial | undefined = buildHarmonyLiquidGlass(
     uiMaterial.ImmersiveStyle.REGULAR,
-    AtelierPalette.GLASS_TINT_SHEET,
+    AtelierPalette.GLASS_SHEET_FILL,
     false
   );
 
   aboutToAppear(): void {
     this.computeBoardSize();
     this.syncFromEngine();
-    // 后台预热 Stockfish 原生查找表，确保首步零延迟
     stockfishService.ensureInitialized();
   }
 
@@ -114,9 +123,9 @@ struct Index {
       const uiCtx = this.getUIContext();
       const widthVp = uiCtx.px2vp(disp.width);
       const heightVp = uiCtx.px2vp(disp.height);
-      const maxByWidth = widthVp - 20;
+      const maxByWidth = widthVp - 28;
       const maxByHeight = heightVp - 340;
-      const clamped = Math.max(260, Math.min(maxByWidth, maxByHeight, 410));
+      const clamped = Math.max(264, Math.min(maxByWidth, maxByHeight, 408));
       this.boardSizeVp = Math.floor(clamped / 8) * 8;
     } catch (_err) {
       this.boardSizeVp = 336;
@@ -125,12 +134,12 @@ struct Index {
 
   private getTopSafeVp(): number {
     const vp = this.getUIContext().px2vp(this.topSafePx);
-    return vp > 0 ? vp : 36;
+    return vp > 0 ? vp : 38;
   }
 
   private getBottomSafeVp(): number {
     const vp = this.getUIContext().px2vp(this.bottomSafePx);
-    return vp > 0 ? vp : 16;
+    return vp > 0 ? vp : 18;
   }
 
   private getCurrentPreset(): AiDifficultyPreset {
@@ -157,12 +166,11 @@ struct Index {
     }
     this.boardVersion++;
 
-    // 记谱条自动滚至最新一步
     setTimeout(() => {
       try {
         this.moveListScroller.scrollEdge(Edge.End);
       } catch (_err) {
-        // 忽略未挂载时的滚动
+        // 忽略未挂载
       }
     }, 40);
   }
@@ -186,7 +194,6 @@ struct Index {
     this.evalWhiteRatio = 0.5;
     this.evalDepth = 0;
 
-    // 人机模式执黑自动翻转棋盘；同机双人默认白下黑上
     this.boardFlipped = (mode === 'ai' && this.humanColor === 'b');
     this.currentScreen = 'game';
     this.syncFromEngine();
@@ -215,14 +222,12 @@ struct Index {
       return;
     }
 
-    // 若已选中棋子，先检查是否点击了合法目标格
     if (this.selectedSquare) {
       const matching = this.legalTargets.filter(
         (m: ChessMove) => m.toRow === row && m.toCol === col
       );
       if (matching.length > 0) {
         if (matching.length > 1 && matching[0].promotion) {
-          // 触发兵升变着墨液态玻璃选择器
           this.pendingPromotionMoves = matching;
           return;
         }
@@ -231,7 +236,6 @@ struct Index {
       }
     }
 
-    // 否则尝试选中当前行棋方的棋子
     const clickedPiece = this.engine.getPiece(row, col);
     if (clickedPiece && clickedPiece.color === this.currentTurn) {
       if (
@@ -340,12 +344,10 @@ struct Index {
     this.showResultSheet = false;
 
     if (this.gameMode === 'ai') {
-      // 人机模式回退至玩家回合（通常退 2 步；若正值 AI 思考则退 1 步）
       this.engine.undoMove();
       if (this.engine.canUndo() && this.engine.getTurn() !== this.humanColor) {
         this.engine.undoMove();
       }
-      // 若执黑且已退回开局第 1 步，重新让白方 AI 开局
       this.syncFromEngine();
       if (this.engine.getTurn() !== this.humanColor && !this.engine.isGameOver()) {
         this.triggerAiMove();
@@ -379,12 +381,12 @@ struct Index {
         {
           id: 'hint',
           symbol: this.isHintLoading ? '◌' : '✦',
-          label: this.isHintLoading ? '计算中' : '提示',
+          label: this.isHintLoading ? '推演中' : '提示',
           active: this.hintMove !== undefined,
           disabled: this.isAiThinking || this.engine.isGameOver()
         },
         { id: 'reset', symbol: '↻', label: '重开' },
-        { id: 'settings', symbol: '⊞', label: '设定', active: this.showSettingsSheet }
+        { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
       ];
     }
     const isFace = this.tabletopOrientation === 'face_to_face';
@@ -397,37 +399,37 @@ struct Index {
         active: isFace
       },
       { id: 'reset', symbol: '↻', label: '重开' },
-      { id: 'settings', symbol: '⊞', label: '设定', active: this.showSettingsSheet }
+      { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
     ];
   }
 
-  private getStatusStampText(): string {
+  private getStatusSubtitle(): string {
     if (this.isAiThinking) {
-      return 'STOCKFISH 思考中…';
+      return 'Stockfish 推演中…';
     }
     switch (this.gameStatus) {
       case 'checkmate':
         return this.currentTurn === 'w' ? '黑方将杀胜出' : '白方将杀胜出';
       case 'stalemate':
-        return '逼和 · STALEMATE';
+        return '无子可动 · 逼和';
       case 'draw_fifty':
-        return '50步和棋';
+        return '五十步规则 · 和棋';
       case 'draw_insufficient':
-        return '子力不足和棋';
+        return '子力不足 · 和棋';
       case 'draw_repetition':
-        return '三次重复和棋';
+        return '三次重复 · 和棋';
       case 'check':
-        return this.currentTurn === 'w' ? '白方被将军！' : '黑方被将军！';
+        return this.currentTurn === 'w' ? '白方被将军' : '黑方被将军';
       default:
-        return this.currentTurn === 'w' ? '轮到白方行棋' : '轮到黑方行棋';
+        return this.currentTurn === 'w' ? '白方行棋' : '黑方行棋';
     }
   }
 
   private getGameOverHeadline(): string {
     if (this.gameStatus === 'checkmate') {
-      return this.currentTurn === 'w' ? '黑方胜' : '白方胜';
+      return this.currentTurn === 'w' ? '黑方胜出' : '白方胜出';
     }
-    return '和棋';
+    return '平局和棋';
   }
 
   private getGameOverSubtitle(): string {
@@ -435,13 +437,13 @@ struct Index {
       case 'checkmate':
         return 'CHECKMATE · 将杀终局';
       case 'stalemate':
-        return 'STALEMATE · 无子可动逼和';
+        return 'STALEMATE · 逼和';
       case 'draw_fifty':
-        return '50-MOVE RULE · 五十回合规则和棋';
+        return '50-MOVE RULE · 五十回合规则';
       case 'draw_insufficient':
-        return 'INSUFFICIENT MATERIAL · 子力不足以将杀';
+        return 'INSUFFICIENT MATERIAL · 子力不足';
       case 'draw_repetition':
-        return 'THREEFOLD REPETITION · 三次重复局面和棋';
+        return 'THREEFOLD REPETITION · 三次重复';
       default:
         return '';
     }
@@ -462,772 +464,6 @@ struct Index {
     return out;
   }
 
-  private formatMoveNumberPadded(): string {
-    return this.moveNumber < 10 ? `0${this.moveNumber}` : `${this.moveNumber}`;
-  }
-
-  build() {
-    Stack() {
-      if (this.currentScreen === 'home') {
-        this.PosterHomeView()
-      } else {
-        this.GameArenaView()
-      }
-
-      // 兵升变着墨液态玻璃弹层
-      if (this.pendingPromotionMoves.length > 0) {
-        this.PromotionGlassOverlay()
-      }
-
-      // 局内设定着墨液态玻璃弹层
-      if (this.showSettingsSheet) {
-        this.SettingsGlassOverlay()
-      }
-
-      // 终局瑞士海报 × 液态玻璃结算弹层
-      if (this.showResultSheet) {
-        this.ResultGlassOverlay()
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(AtelierPalette.PAPER)
-    .onAreaChange((_oldVal: Area, newVal: Area) => {
-      const w = Number(newVal.width);
-      const h = Number(newVal.height);
-      if (w > 200 && h > 400) {
-        const maxW = w - 20;
-        const maxH = h - 340;
-        const nextSize = Math.floor(Math.max(256, Math.min(maxW, maxH, 416)) / 8) * 8;
-        if (Math.abs(nextSize - this.boardSizeVp) >= 8) {
-          this.boardSizeVp = nextSize;
-          this.boardVersion++;
-        }
-      }
-    })
-  }
-
-  // =========================================================================
-  // 视图一：SWISS POSTER × RISOGRAPH 扉页
-  // =========================================================================
-  @Builder
-  PosterHomeView() {
-    Scroll() {
-      Column() {
-        // 顶部状态栏安全区占位
-        Row()
-          .width('100%')
-          .height(this.getTopSafeVp())
-          .backgroundColor(AtelierPalette.PAPER)
-
-        // 顶部瑞士印刷元信息条（2px 底部硬线）
-        Row() {
-          Row({ space: 6 }) {
-            RegistrationMark({ markSize: 16 })
-            Text('ED.01 · ATELIER')
-              .fontSize(10.5)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.INK)
-              .letterSpacing(1.0)
-          }
-          Blank()
-          Text('2 INKS · COBALT + VIRIDIAN')
-            .fontSize(9.5)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.INK_MUTED)
-            .letterSpacing(0.6)
-        }
-        .width('100%')
-        .height(38)
-        .padding({ left: 16, right: 16 })
-        .border({
-          width: { top: AtelierMetrics.RULE_WIDTH, bottom: AtelierMetrics.RULE_WIDTH },
-          color: AtelierPalette.INK
-        })
-
-        // 英雄海报区：非对称 80/20 紧贴网格（左大字 + 网点底，右钴蓝纯色块）
-        Row() {
-          Stack({ alignContent: Alignment.TopStart }) {
-            HalftoneBed({
-              dotColor: 'rgba(18, 86, 168, 0.14)',
-              pitch: 6.5,
-              dotRadius: 1.0,
-              angleDeg: 15
-            })
-
-            Column({ space: 6 }) {
-              Text('ATELIER')
-                .fontSize(54)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(AtelierPalette.INK)
-                .lineHeight(48)
-                .letterSpacing(-2.5)
-              Text('CHESS.')
-                .fontSize(54)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(AtelierPalette.COBALT)
-                .lineHeight(48)
-                .letterSpacing(-2.5)
-
-              Row({ space: 8 }) {
-                Text('格弈国际象棋')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Bolder)
-                  .fontColor(AtelierPalette.PAPER_CARD)
-                  .backgroundColor(AtelierPalette.VIRIDIAN)
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                Text('STOCKFISH + 2P')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Bolder)
-                  .fontColor(AtelierPalette.INK)
-                  .letterSpacing(1.0)
-              }
-              .margin({ top: 10 })
-            }
-            .width('100%')
-            .padding({ left: 16, right: 12, top: 20, bottom: 18 })
-            .alignItems(HorizontalAlign.Start)
-          }
-          .layoutWeight(1)
-          .height(178)
-
-          // 右侧非对称钴蓝纯色块（瑞士海报 Color Field）
-          Column() {
-            Text('64')
-              .fontSize(42)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .lineHeight(40)
-              .letterSpacing(-2)
-            Text('SQUARES')
-              .fontSize(9)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.COBALT_MIST)
-              .letterSpacing(1.2)
-              .margin({ top: 4 })
-            Blank()
-            Text('FIDE\nSTD.')
-              .fontSize(11)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .lineHeight(13)
-              .textAlign(TextAlign.Start)
-              .width('100%')
-          }
-          .width(84)
-          .height(178)
-          .padding({ left: 12, right: 10, top: 18, bottom: 16 })
-          .backgroundColor(AtelierPalette.COBALT)
-          .border({ width: { left: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-        .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-        // =============================================================
-        // 模块 01：人机对弈（VS STOCKFISH 11）
-        // =============================================================
-        Column() {
-          // 标题条（非对称序号块 + 模式说明）
-          Row() {
-            Text('01')
-              .fontSize(34)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .backgroundColor(AtelierPalette.INK)
-              .width(64)
-              .height(60)
-              .textAlign(TextAlign.Center)
-              .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-            Column({ space: 2 }) {
-              Text('人机对弈 · VS AI')
-                .fontSize(19)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(AtelierPalette.INK)
-              Text('原生 Stockfish 11 引擎 · 五档棋力')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.INK_MUTED)
-            }
-            .padding({ left: 14, right: 12 })
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .height(60)
-          .backgroundColor(AtelierPalette.COBALT_MIST)
-          .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-          // 棋力五档紧贴选择网格（gap: 0，1.5px 黑线分隔）
-          Row() {
-            ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
-              Column({ space: 2 }) {
-                Text(preset.code)
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Bolder)
-                  .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.COBALT_MIST : AtelierPalette.INK_SUBTLE)
-                Text(preset.label)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Bolder)
-                  .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              }
-              .layoutWeight(1)
-              .height(52)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor(this.selectedDifficultyIdx === index ? AtelierPalette.COBALT : AtelierPalette.PAPER_CARD)
-              .border({
-                width: { right: index < AI_DIFFICULTY_PRESETS.length - 1 ? 1.5 : 0 },
-                color: AtelierPalette.INK
-              })
-              .onClick(() => {
-                this.selectedDifficultyIdx = index;
-              })
-            }, (preset: AiDifficultyPreset) => preset.id)
-          }
-          .width('100%')
-          .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-          // 执白 / 执黑紧贴二栏切换
-          Row() {
-            Row({ space: 8 }) {
-              Text('♔')
-                .fontSize(18)
-                .fontColor(this.humanColor === 'w' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              Text('执白先手')
-                .fontSize(13)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.humanColor === 'w' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-            }
-            .layoutWeight(1)
-            .height(44)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.humanColor === 'w' ? AtelierPalette.VIRIDIAN : AtelierPalette.PAPER)
-            .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-            .onClick(() => {
-              this.humanColor = 'w';
-            })
-
-            Row({ space: 8 }) {
-              Text('♚')
-                .fontSize(18)
-                .fontColor(this.humanColor === 'b' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              Text('执黑后手')
-                .fontSize(13)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.humanColor === 'b' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-            }
-            .layoutWeight(1)
-            .height(44)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.humanColor === 'b' ? AtelierPalette.VIRIDIAN : AtelierPalette.PAPER)
-            .onClick(() => {
-              this.humanColor = 'b';
-            })
-          }
-          .width('100%')
-          .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-          // Riso 双向错位启动按钮区
-          Column() {
-            RisoBlockButton({
-              label: '开始人机对弈',
-              subLabel: `STOCKFISH 11 · ${this.getCurrentPreset().label} (${this.getCurrentPreset().eloTag})`,
-              bgColor: AtelierPalette.INK,
-              activeBgColor: AtelierPalette.COBALT,
-              shadowPrimary: AtelierPalette.COBALT,
-              shadowSecondary: AtelierPalette.VIRIDIAN,
-              onAction: () => {
-                this.startMatch('ai');
-              }
-            })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 16 })
-          .backgroundColor(AtelierPalette.PAPER)
-        }
-        .width('100%')
-        .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-        // =============================================================
-        // 模块 02：同机双人对弈（TABLETOP PASS & PLAY）
-        // =============================================================
-        Column() {
-          Row() {
-            Text('02')
-              .fontSize(34)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .backgroundColor(AtelierPalette.VIRIDIAN)
-              .width(64)
-              .height(60)
-              .textAlign(TextAlign.Center)
-              .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-            Column({ space: 2 }) {
-              Text('同机双人 · TABLETOP')
-                .fontSize(19)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(AtelierPalette.INK)
-              Text('一台手机两人对坐 · 面对面沉浸下棋')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.INK_MUTED)
-            }
-            .padding({ left: 14, right: 12 })
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .height(60)
-          .backgroundColor(AtelierPalette.VIRIDIAN_MIST)
-          .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-          // 视角模式切换（面对面 180° vs 经典同向）
-          Row() {
-            Row({ space: 6 }) {
-              Text('⇅')
-                .fontSize(15)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.tabletopOrientation === 'face_to_face' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              Text('面对面（黑棋倒置）')
-                .fontSize(12)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.tabletopOrientation === 'face_to_face' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-            }
-            .layoutWeight(1)
-            .height(44)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.tabletopOrientation === 'face_to_face' ? AtelierPalette.COBALT : AtelierPalette.PAPER)
-            .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-            .onClick(() => {
-              this.tabletopOrientation = 'face_to_face';
-            })
-
-            Row({ space: 6 }) {
-              Text('▤')
-                .fontSize(15)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.tabletopOrientation === 'classic' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              Text('经典同向视角')
-                .fontSize(12)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(this.tabletopOrientation === 'classic' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-            }
-            .layoutWeight(1)
-            .height(44)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.tabletopOrientation === 'classic' ? AtelierPalette.COBALT : AtelierPalette.PAPER)
-            .onClick(() => {
-              this.tabletopOrientation = 'classic';
-            })
-          }
-          .width('100%')
-          .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-          Column() {
-            RisoBlockButton({
-              label: '开启双人对局',
-              subLabel: this.tabletopOrientation === 'face_to_face'
-                ? 'FACE TO FACE · 黑方信息栏与棋子 180° 倒置'
-                : 'CLASSIC VIEW · 双人同向共用棋盘',
-              bgColor: AtelierPalette.VIRIDIAN,
-              activeBgColor: AtelierPalette.INK,
-              shadowPrimary: AtelierPalette.INK,
-              shadowSecondary: AtelierPalette.COBALT,
-              onAction: () => {
-                this.startMatch('local');
-              }
-            })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 16 })
-          .backgroundColor(AtelierPalette.PAPER)
-        }
-        .width('100%')
-        .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-
-        // 底部版尾 Colophon（含网点微纹理）
-        Row() {
-          Text('HARMONYOS · STOCKFISH 11')
-            .fontSize(9.5)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.INK_MUTED)
-            .letterSpacing(0.7)
-          Blank()
-          Text('SWISS × RISO × GLASS')
-            .fontSize(9.5)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.COBALT)
-            .letterSpacing(0.7)
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 12, bottom: this.getBottomSafeVp() + 14 })
-      }
-      .width('100%')
-    }
-    .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
-  }
-
-  // =========================================================================
-  // 视图二：对弈主舞台（SWISS GRID + CANVAS 棋盘 + 底部沉静光感液态玻璃胶囊）
-  // =========================================================================
-  @Builder
-  GameArenaView() {
-    Column() {
-      // 顶部状态栏安全区
-      Row()
-        .width('100%')
-        .height(this.getTopSafeVp())
-        .backgroundColor(AtelierPalette.PAPER)
-
-      // 1. 顶部瑞士海报导航栏（gap-0，2px 硬线分割）
-      Row() {
-        // 返回首页块
-        Row({ space: 4 }) {
-          Text('←')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-          Text('首页')
-            .fontSize(13)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-        }
-        .width(72)
-        .height(48)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(AtelierPalette.PAPER_CARD)
-        .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-        .onClick(() => {
-          this.returnHome();
-        })
-
-        // 中央对局状态块
-        Column({ space: 1 }) {
-          Text(
-            this.gameMode === 'ai'
-              ? `01 · STOCKFISH ${this.getCurrentPreset().code} ${this.getCurrentPreset().label}`
-              : (this.tabletopOrientation === 'face_to_face' ? '02 · 同机面对面 180°' : '02 · 同机经典视角')
-          )
-            .fontSize(10)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK_MUTED)
-            .letterSpacing(0.8)
-
-          Text(this.getStatusStampText())
-            .fontSize(14)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(
-              (this.gameStatus === 'check' || this.gameStatus === 'checkmate')
-                ? AtelierPalette.CHECK_STAMP
-                : (this.isAiThinking ? AtelierPalette.COBALT : AtelierPalette.INK)
-            )
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .height(48)
-        .padding({ left: 12, right: 8 })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Start)
-
-        // 右侧回合数色块
-        Column() {
-          Text(`#${this.formatMoveNumberPadded()}`)
-            .fontSize(18)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.PAPER_CARD)
-            .letterSpacing(-0.5)
-          Text('MOVE')
-            .fontSize(8)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.COBALT_MIST)
-            .letterSpacing(1.0)
-        }
-        .width(60)
-        .height(48)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.gameMode === 'ai' ? AtelierPalette.COBALT : AtelierPalette.VIRIDIAN)
-        .border({ width: { left: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-      }
-      .width('100%')
-      .border({
-        width: { top: AtelierMetrics.RULE_WIDTH, bottom: AtelierMetrics.RULE_WIDTH },
-        color: AtelierPalette.INK
-      })
-
-      // 2. 人机模式专属：Stockfish 实时胜势评估条（瑞士双色色条，无渐变）
-      if (this.gameMode === 'ai') {
-        Row() {
-          Row()
-            .width(`${Math.round(this.evalWhiteRatio * 100)}%`)
-            .height('100%')
-            .backgroundColor(AtelierPalette.COBALT)
-            .animation({ duration: 240, curve: Curve.EaseOut })
-          Row()
-            .layoutWeight(1)
-            .height('100%')
-            .backgroundColor(AtelierPalette.INK)
-        }
-        .width('100%')
-        .height(6)
-        .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-      }
-
-      // 3. 上方棋手信息条（同机面对面模式下整体旋转 180°！）
-      this.PlayerHudStrip(true)
-
-      // 4. 棋盘主体区域
-      Column() {
-        ChessBoardCanvas({
-          boardVersion: this.boardVersion,
-          boardSize: this.boardSizeVp,
-          boardFlipped: this.boardFlipped,
-          gameMode: this.gameMode,
-          tabletopOrientation: this.tabletopOrientation,
-          selectedSquare: this.selectedSquare,
-          legalTargets: this.legalTargets,
-          lastMove: this.lastMove,
-          hintMove: this.hintMove,
-          checkedKingSquare: this.checkedKingSquare,
-          boardMatrix: this.boardMatrix,
-          onSquareTap: (r: number, c: number) => {
-            this.handleSquareTap(r, c);
-          }
-        })
-      }
-      .width('100%')
-      .padding({ top: 8, bottom: 8 })
-      .alignItems(HorizontalAlign.Center)
-      .backgroundColor(AtelierPalette.PAPER)
-
-      // 5. 横向 SAN 瑞士记谱带（gap-0，2px 上下实线）
-      Row() {
-        Text('LOG')
-          .fontSize(10)
-          .fontWeight(FontWeight.Bolder)
-          .fontColor(AtelierPalette.PAPER_CARD)
-          .backgroundColor(AtelierPalette.INK)
-          .width(42)
-          .height(32)
-          .textAlign(TextAlign.Center)
-
-        if (this.moveHistory.length === 0) {
-          Text('点击棋子开始行棋 · TAP ANY PIECE TO PLAY')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.INK_SUBTLE)
-            .letterSpacing(0.6)
-            .padding({ left: 12 })
-        } else {
-          List({ space: 6, scroller: this.moveListScroller }) {
-            ForEach(this.moveHistory, (rec: MoveRecord, idx: number) => {
-              ListItem() {
-                Row({ space: 3 }) {
-                  if (rec.color === 'w') {
-                    Text(`${rec.moveNumber}.`)
-                      .fontSize(11)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(AtelierPalette.INK_SUBTLE)
-                  }
-                  Text(rec.san)
-                    .fontSize(12)
-                    .fontWeight(idx === this.moveHistory.length - 1 ? FontWeight.Bolder : FontWeight.Medium)
-                    .fontColor(
-                      idx === this.moveHistory.length - 1
-                        ? AtelierPalette.PAPER_CARD
-                        : AtelierPalette.INK
-                    )
-                    .backgroundColor(
-                      idx === this.moveHistory.length - 1
-                        ? AtelierPalette.COBALT
-                        : Color.Transparent
-                    )
-                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-                }
-                .height(32)
-                .alignItems(VerticalAlign.Center)
-              }
-            }, (rec: MoveRecord, idx: number) => `${idx}_${rec.uci}`)
-          }
-          .listDirection(Axis.Horizontal)
-          .scrollBar(BarState.Off)
-          .layoutWeight(1)
-          .height(32)
-          .padding({ left: 8, right: 12 })
-        }
-      }
-      .width('100%')
-      .height(34)
-      .backgroundColor(AtelierPalette.PAPER_CARD)
-      .border({
-        width: { top: AtelierMetrics.RULE_WIDTH, bottom: AtelierMetrics.RULE_WIDTH },
-        color: AtelierPalette.INK
-      })
-
-      // 6. 下方棋手信息条
-      this.PlayerHudStrip(false)
-
-      // 7. 底部沉静光感液态玻璃控制区（底层铺设 Riso 网点与几何色条，让液态玻璃呈现真实透光折射）
-      Stack({ alignContent: Alignment.Center }) {
-        // 底层背景纹理（专为液态玻璃提供可见折射细节）
-        Row() {
-          Column()
-            .width('34%')
-            .height('100%')
-            .backgroundColor(AtelierPalette.COBALT_MIST)
-          Column()
-            .width('32%')
-            .height('100%')
-            .backgroundColor(AtelierPalette.PAPER)
-          Column()
-            .width('34%')
-            .height('100%')
-            .backgroundColor(AtelierPalette.VIRIDIAN_MIST)
-        }
-        .width('100%')
-        .height('100%')
-
-        HalftoneBed({
-          dotColor: 'rgba(14, 124, 107, 0.22)',
-          pitch: 6,
-          dotRadius: 1.15,
-          angleDeg: 15
-        })
-
-        // 悬浮鸿蒙原生液态玻璃胶囊栏
-        FloatingLiquidGlassDock({
-          actions: this.getDockActions(),
-          onSelectAction: (id: string) => {
-            this.handleDockAction(id);
-          }
-        })
-          .margin({ bottom: this.getBottomSafeVp() * 0.4 })
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .constraintSize({ minHeight: 74 })
-      .padding({ bottom: this.getBottomSafeVp() * 0.5 })
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(AtelierPalette.PAPER)
-  }
-
-  /**
-   * 棋手信息条（直接读取 @State 确保响应式更新；同机面对面模式上方信息条自动 180° 倒置）
-   */
-  @Builder
-  PlayerHudStrip(isTopStrip: boolean) {
-    Row() {
-      // 行棋方激活竖条
-      Row()
-        .width(8)
-        .height('100%')
-        .backgroundColor(
-          this.currentTurn === this.getStripColor(isTopStrip)
-            ? (this.getStripColor(isTopStrip) === 'w' ? AtelierPalette.COBALT : AtelierPalette.VIRIDIAN)
-            : Color.Transparent
-        )
-
-      // 阵营方格徽章
-      Column() {
-        Text(this.getStripColor(isTopStrip) === 'w' ? '♔' : '♚')
-          .fontSize(20)
-          .fontColor(this.getStripColor(isTopStrip) === 'w' ? AtelierPalette.INK : AtelierPalette.PAPER_CARD)
-      }
-      .width(36)
-      .height(36)
-      .margin({ left: 10 })
-      .justifyContent(FlexAlign.Center)
-      .backgroundColor(this.getStripColor(isTopStrip) === 'w' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-      .border({ width: 1.5, color: AtelierPalette.INK })
-
-      // 名称与吃子列表
-      Column({ space: 1 }) {
-        Row({ space: 6 }) {
-          Text(this.getPlayerDisplayName(this.getStripColor(isTopStrip)))
-            .fontSize(13)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-
-          if (this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()) {
-            Text(this.isAiThinking && this.isAiSide(this.getStripColor(isTopStrip)) ? 'THINKING' : 'TURN')
-              .fontSize(9)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .backgroundColor(
-                this.getStripColor(isTopStrip) === 'w' ? AtelierPalette.COBALT : AtelierPalette.VIRIDIAN
-              )
-              .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
-              .letterSpacing(0.8)
-          }
-        }
-
-        Row({ space: 4 }) {
-          Text(
-            this.getStripColor(isTopStrip) === 'w'
-              ? this.formatCapturedGlyphs(this.materialSummary.whiteCaptured, 'b')
-              : this.formatCapturedGlyphs(this.materialSummary.blackCaptured, 'w')
-          )
-            .fontSize(13)
-            .fontColor(AtelierPalette.INK_MUTED)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-          if (this.getStripColor(isTopStrip) === 'w' && this.materialSummary.whiteAdvantage > 0) {
-            Text(`+${this.materialSummary.whiteAdvantage}`)
-              .fontSize(11)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.COBALT)
-          } else if (this.getStripColor(isTopStrip) === 'b' && this.materialSummary.whiteAdvantage < 0) {
-            Text(`+${Math.abs(this.materialSummary.whiteAdvantage)}`)
-              .fontSize(11)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.VIRIDIAN)
-          }
-        }
-        .height(16)
-      }
-      .padding({ left: 10 })
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      // AI 侧右侧显示 Stockfish 评分与深度；双人模式显示对位标
-      if (this.gameMode === 'ai' && this.isAiSide(this.getStripColor(isTopStrip))) {
-        Column({ space: 1 }) {
-          Text(this.evalLabel)
-            .fontSize(15)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.COBALT)
-          Text(this.evalDepth > 0 ? `DEPTH ${this.evalDepth}` : 'SF 11')
-            .fontSize(9)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.INK_SUBTLE)
-            .letterSpacing(0.6)
-        }
-        .padding({ right: 14 })
-        .alignItems(HorizontalAlign.End)
-      } else {
-        RegistrationMark({ markSize: 16 })
-          .margin({ right: 14 })
-      }
-    }
-    .width('100%')
-    .height(50)
-    .backgroundColor(
-      this.currentTurn === this.getStripColor(isTopStrip) ? AtelierPalette.PAPER_CARD : AtelierPalette.PAPER
-    )
-    .border({ width: { bottom: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
-    .rotate({
-      angle: (isTopStrip && this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face') ? 180 : 0
-    })
-  }
-
   private getStripColor(isTopStrip: boolean): PieceColor {
     if (isTopStrip) {
       return this.boardFlipped ? 'w' : 'b';
@@ -1242,15 +478,521 @@ struct Index {
   private getPlayerDisplayName(sideColor: PieceColor): string {
     if (this.gameMode === 'ai') {
       if (sideColor !== this.humanColor) {
-        return `STOCKFISH · ${this.getCurrentPreset().label}`;
+        return `Stockfish · ${this.getCurrentPreset().label}`;
       }
-      return sideColor === 'w' ? '你 · 执白 WHITE' : '你 · 执黑 BLACK';
+      return sideColor === 'w' ? '你 · 执白' : '你 · 执黑';
     }
-    return sideColor === 'w' ? '白方 · PLAYER 01' : '黑方 · PLAYER 02';
+    return sideColor === 'w' ? '白方 · Player 1' : '黑方 · Player 2';
+  }
+
+  build() {
+    Stack() {
+      // 全屏电影级大气光影底层（为液态玻璃提供真实可折射的光带与空间线条）
+      CinematicBackdrop({ variant: this.currentScreen })
+
+      if (this.currentScreen === 'home') {
+        this.CinematicHomeView()
+      } else {
+        this.CinematicArenaView()
+      }
+
+      if (this.pendingPromotionMoves.length > 0) {
+        this.PromotionGlassOverlay()
+      }
+
+      if (this.showSettingsSheet) {
+        this.SettingsGlassOverlay()
+      }
+
+      if (this.showResultSheet) {
+        this.ResultGlassOverlay()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AtelierPalette.FILM_BLACK)
+    .onAreaChange((_oldVal: Area, newVal: Area) => {
+      const w = Number(newVal.width);
+      const h = Number(newVal.height);
+      if (w > 200 && h > 400) {
+        const maxW = w - 28;
+        const maxH = h - 340;
+        const nextSize = Math.floor(Math.max(264, Math.min(maxW, maxH, 408)) / 8) * 8;
+        if (Math.abs(nextSize - this.boardSizeVp) >= 8) {
+          this.boardSizeVp = nextSize;
+          this.boardVersion++;
+        }
+      }
+    })
   }
 
   // =========================================================================
-  // 液态玻璃弹层 1：兵升变选择器（面对面模式下黑方自动 180° 倒置）
+  // 视图一：CINEMATIC 极简通透首屏（大留白 + 暖金主按钮 + 高通透液态玻璃卡）
+  // =========================================================================
+  @Builder
+  CinematicHomeView() {
+    Column() {
+      // 顶部留白与银幕场景编号
+      Column({ space: 12 }) {
+        Text('SCENE 01  ·  HARMONYOS NEXT')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AtelierPalette.WARM_GOLD)
+          .letterSpacing(2.6)
+
+        Text('Atelier\nChess')
+          .fontSize(50)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AtelierPalette.WARM_WHITE)
+          .lineHeight(52)
+          .letterSpacing(-1.2)
+
+        Text('静谧暗场与液态光感下的纯粹对弈')
+          .fontSize(14)
+          .fontWeight(FontWeight.Regular)
+          .fontColor(AtelierPalette.SILVER)
+          .margin({ top: 4 })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 28, right: 28, top: this.getTopSafeVp() + 40 })
+
+      // 大面积电影呼吸留白（突出光影骑士剪影与空间通透感）
+      Blank()
+
+      // 底部悬浮控制群（极简清爽、零冗余边框）
+      Column({ space: 14 }) {
+        // 1. 高通透液态玻璃设置胶囊（人机难度 + 执色微控）
+        Stack({ alignContent: Alignment.Top }) {
+          Column({ space: 12 }) {
+            Row() {
+              Text('STOCKFISH 11')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.WARM_GOLD)
+                .letterSpacing(2.0)
+
+              Blank()
+
+              // 执白 / 执黑轻量胶囊切换
+              Row({ space: 4 }) {
+                Text('执白')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.humanColor === 'w' ? AtelierPalette.FILM_BLACK : AtelierPalette.SILVER)
+                  .backgroundColor(this.humanColor === 'w' ? AtelierPalette.WARM_WHITE : Color.Transparent)
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .onClick(() => {
+                    this.humanColor = 'w';
+                  })
+
+                Text('执黑')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.humanColor === 'b' ? AtelierPalette.FILM_BLACK : AtelierPalette.SILVER)
+                  .backgroundColor(this.humanColor === 'b' ? AtelierPalette.WARM_WHITE : Color.Transparent)
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .onClick(() => {
+                    this.humanColor = 'b';
+                  })
+              }
+              .padding(3)
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
+              .backgroundColor('rgba(255, 255, 255, 0.08)')
+            }
+            .width('100%')
+
+            // 5 档棋力悬浮轻量药丸条
+            Row({ space: 4 }) {
+              ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
+                Text(preset.label)
+                  .fontSize(12)
+                  .fontWeight(this.selectedDifficultyIdx === index ? FontWeight.Bold : FontWeight.Regular)
+                  .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.WARM_GOLD : AtelierPalette.SILVER)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(34)
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .backgroundColor(
+                    this.selectedDifficultyIdx === index
+                      ? 'rgba(228, 192, 99, 0.16)'
+                      : 'rgba(255, 255, 255, 0.03)'
+                  )
+                  .border({
+                    width: this.selectedDifficultyIdx === index ? 0.9 : 0,
+                    color: this.selectedDifficultyIdx === index
+                      ? 'rgba(228, 192, 99, 0.50)'
+                      : Color.Transparent
+                  })
+                  .onClick(() => {
+                    this.selectedDifficultyIdx = index;
+                  })
+              }, (preset: AiDifficultyPreset) => preset.id)
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+          .borderRadius(22)
+          .backgroundEffect({
+            radius: 30,
+            saturation: 2.0,
+            brightness: 1.12,
+            color: 'rgba(255, 255, 255, 0.04)'
+          })
+          .systemMaterial(this.cardGlassMaterial)
+          .linearGradient({
+            angle: 180,
+            colors: [
+              ['rgba(255, 255, 255, 0.13)', 0.0],
+              ['rgba(255, 255, 255, 0.02)', 0.44],
+              ['rgba(228, 192, 99, 0.04)', 1.0]
+            ]
+          })
+          .border({
+            width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
+            color: {
+              top: AtelierPalette.GLASS_GLINT_TOP,
+              bottom: AtelierPalette.GLASS_GLINT_GOLD,
+              left: AtelierPalette.GLASS_GLINT_SIDE,
+              right: AtelierPalette.GLASS_GLINT_SIDE
+            }
+          })
+          .shadow({ radius: 30, color: 'rgba(0, 0, 0, 0.45)', offsetX: 0, offsetY: 12 })
+
+          // 顶部曲面亮边高光
+          Row()
+            .width('56%')
+            .height(1)
+            .linearGradient({
+              angle: 90,
+              colors: [
+                ['rgba(255, 255, 255, 0.0)', 0.0],
+                ['rgba(255, 255, 255, 0.78)', 0.5],
+                ['rgba(255, 255, 255, 0.0)', 1.0]
+              ]
+            })
+            .margin({ top: 0.8 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+
+        // 2. 主行动：暖金全圆角按钮（人机对弈）
+        CinematicGoldButton({
+          icon: '▸',
+          label: '人机对弈',
+          subLabel: `Stockfish 11 · ${this.getCurrentPreset().label} (${this.getCurrentPreset().eloTag})`,
+          onAction: () => {
+            this.startMatch('ai');
+          }
+        })
+
+        // 3. 次级行动：高通透液态玻璃胶囊按钮（同机双人面对面）
+        LiquidGlassPillButton({
+          icon: '⇅',
+          label: '同机双人对弈',
+          subLabel: '一台手机面对面 · 黑棋自动 180° 倒置',
+          onAction: () => {
+            this.tabletopOrientation = 'face_to_face';
+            this.startMatch('local');
+          }
+        })
+
+        // 极轻电影字幕注脚
+        Text('FIDE FULL RULES  ·  NATIVE C++ NAPI')
+          .fontSize(10)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AtelierPalette.SILVER_DIM)
+          .letterSpacing(1.8)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 6 })
+      }
+      .width('100%')
+      .padding({ left: 22, right: 22, bottom: this.getBottomSafeVp() + 20 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // =========================================================================
+  // 视图二：CINEMATIC 极简通透对弈舞台（轻盈悬空布局 + 强通透液态玻璃胶囊栏）
+  // =========================================================================
+  @Builder
+  CinematicArenaView() {
+    Column() {
+      // 1. 顶部极简悬浮玻璃导航行（零粗边框，清爽透气）
+      Row() {
+        // 圆形液态玻璃返回键
+        Stack({ alignContent: Alignment.Center }) {
+          Text('←')
+            .fontSize(18)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_WHITE)
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .backgroundEffect({
+          radius: 26,
+          saturation: 1.6,
+          brightness: 1.12,
+          color: 'rgba(255, 255, 255, 0.08)'
+        })
+        .border({
+          width: { top: 1.1, bottom: 0.7, left: 0.7, right: 0.7 },
+          color: {
+            top: 'rgba(255, 255, 255, 0.52)',
+            bottom: 'rgba(255, 255, 255, 0.14)',
+            left: 'rgba(255, 255, 255, 0.16)',
+            right: 'rgba(255, 255, 255, 0.16)'
+          }
+        })
+        .onClick(() => {
+          this.returnHome();
+        })
+
+        // 居中极简状态标题
+        Column({ space: 2 }) {
+          Text(
+            this.gameMode === 'ai'
+              ? `STOCKFISH · ${this.getCurrentPreset().label}`
+              : (this.tabletopOrientation === 'face_to_face' ? 'TABLETOP · 面对面 180°' : 'TABLETOP · 经典同向')
+          )
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_GOLD)
+            .letterSpacing(1.6)
+
+          Text(this.getStatusSubtitle())
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(
+              (this.gameStatus === 'check' || this.gameStatus === 'checkmate')
+                ? AtelierPalette.CHECK_STAMP
+                : AtelierPalette.WARM_WHITE
+            )
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Center)
+
+        // 右侧轻量液态玻璃回合/评估徽章
+        Row({ space: 4 }) {
+          Text(this.gameMode === 'ai' ? this.evalLabel : `#${this.moveNumber}`)
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.WARM_GOLD)
+        }
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .backgroundEffect({
+          radius: 26,
+          saturation: 1.6,
+          brightness: 1.12,
+          color: 'rgba(255, 255, 255, 0.08)'
+        })
+        .border({
+          width: { top: 1.0, bottom: 0.7, left: 0.7, right: 0.7 },
+          color: {
+            top: 'rgba(255, 255, 255, 0.45)',
+            bottom: 'rgba(228, 192, 99, 0.28)',
+            left: 'rgba(255, 255, 255, 0.14)',
+            right: 'rgba(255, 255, 255, 0.14)'
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 10 })
+
+      // 2. 上方棋手信息条（同机面对面模式整体旋转 180°）
+      this.PlayerQuietRow(true)
+
+      // 3. 人机模式专属：极细 2vp 暖金胜势光丝（零臃肿感）
+      if (this.gameMode === 'ai') {
+        Row() {
+          Row()
+            .width(`${Math.round(this.evalWhiteRatio * 100)}%`)
+            .height('100%')
+            .backgroundColor(AtelierPalette.WARM_GOLD)
+            .borderRadius(2)
+            .animation({ duration: 280, curve: Curve.EaseOut })
+        }
+        .width(this.boardSizeVp)
+        .height(2.5)
+        .borderRadius(2)
+        .backgroundColor('rgba(154, 166, 184, 0.22)')
+        .margin({ top: 4, bottom: 8 })
+      } else {
+        Row().height(8)
+      }
+
+      // 4. 悬空圆角电影棋盘
+      ChessBoardCanvas({
+        boardVersion: this.boardVersion,
+        boardSize: this.boardSizeVp,
+        boardFlipped: this.boardFlipped,
+        gameMode: this.gameMode,
+        tabletopOrientation: this.tabletopOrientation,
+        selectedSquare: this.selectedSquare,
+        legalTargets: this.legalTargets,
+        lastMove: this.lastMove,
+        hintMove: this.hintMove,
+        checkedKingSquare: this.checkedKingSquare,
+        boardMatrix: this.boardMatrix,
+        onSquareTap: (r: number, c: number) => {
+          this.handleSquareTap(r, c);
+        }
+      })
+
+      // 5. 轻透横向 SAN 记谱流（无厚重边框）
+      Row() {
+        if (this.moveHistory.length === 0) {
+          Text('轻触棋子开始对弈')
+            .fontSize(11.5)
+            .fontColor(AtelierPalette.SILVER_DIM)
+            .letterSpacing(1.2)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+        } else {
+          List({ space: 8, scroller: this.moveListScroller }) {
+            ForEach(this.moveHistory, (rec: MoveRecord, idx: number) => {
+              ListItem() {
+                Row({ space: 3 }) {
+                  if (rec.color === 'w') {
+                    Text(`${rec.moveNumber}.`)
+                      .fontSize(11)
+                      .fontColor(AtelierPalette.SILVER_DIM)
+                  }
+                  Text(rec.san)
+                    .fontSize(12)
+                    .fontWeight(idx === this.moveHistory.length - 1 ? FontWeight.Bold : FontWeight.Regular)
+                    .fontColor(
+                      idx === this.moveHistory.length - 1
+                        ? AtelierPalette.WARM_GOLD
+                        : AtelierPalette.WARM_WHITE
+                    )
+                    .backgroundColor(
+                      idx === this.moveHistory.length - 1
+                        ? 'rgba(228, 192, 99, 0.16)'
+                        : Color.Transparent
+                    )
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(AtelierMetrics.PILL_RADIUS)
+                }
+                .height(28)
+                .alignItems(VerticalAlign.Center)
+              }
+            }, (rec: MoveRecord, idx: number) => `${idx}_${rec.uci}`)
+          }
+          .listDirection(Axis.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height(28)
+        }
+      }
+      .width(this.boardSizeVp)
+      .height(32)
+      .margin({ top: 10, bottom: 4 })
+
+      // 6. 下方棋手信息条
+      this.PlayerQuietRow(false)
+
+      Blank()
+
+      // 7. 底部高通透悬浮液态玻璃控制胶囊（漂浮于暗场暖金/银蓝流动光带之上）
+      FloatingLiquidGlassDock({
+        actions: this.getDockActions(),
+        onSelectAction: (id: string) => {
+          this.handleDockAction(id);
+        }
+      })
+        .margin({ bottom: this.getBottomSafeVp() + 18 })
+    }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /**
+   * 极简清爽的棋手信息行（无重边框，同机面对面模式上方信息行自动旋转 180°）
+   */
+  @Builder
+  PlayerQuietRow(isTopStrip: boolean) {
+    Row({ space: 10 }) {
+      // 柔和呼吸感行棋光点
+      Row()
+        .width(8)
+        .height(8)
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .backgroundColor(
+          this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
+            ? AtelierPalette.WARM_GOLD
+            : 'rgba(154, 166, 184, 0.25)'
+        )
+        .shadow(
+          this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
+            ? { radius: 10, color: 'rgba(228, 192, 99, 0.75)', offsetX: 0, offsetY: 0 }
+            : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+        )
+
+      Text(this.getPlayerDisplayName(this.getStripColor(isTopStrip)))
+        .fontSize(13.5)
+        .fontWeight(
+          this.currentTurn === this.getStripColor(isTopStrip) ? FontWeight.Medium : FontWeight.Regular
+        )
+        .fontColor(
+          this.currentTurn === this.getStripColor(isTopStrip)
+            ? AtelierPalette.WARM_WHITE
+            : AtelierPalette.SILVER
+        )
+
+      // 吃子图标 + 子力领先徽标
+      Row({ space: 4 }) {
+        Text(
+          this.getStripColor(isTopStrip) === 'w'
+            ? this.formatCapturedGlyphs(this.materialSummary.whiteCaptured, 'b')
+            : this.formatCapturedGlyphs(this.materialSummary.blackCaptured, 'w')
+        )
+          .fontSize(12.5)
+          .fontColor(AtelierPalette.SILVER)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        if (this.getStripColor(isTopStrip) === 'w' && this.materialSummary.whiteAdvantage > 0) {
+          Text(`+${this.materialSummary.whiteAdvantage}`)
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.WARM_GOLD)
+        } else if (this.getStripColor(isTopStrip) === 'b' && this.materialSummary.whiteAdvantage < 0) {
+          Text(`+${Math.abs(this.materialSummary.whiteAdvantage)}`)
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.WARM_GOLD)
+        }
+      }
+      .layoutWeight(1)
+
+      if (this.gameMode === 'ai' && this.isAiSide(this.getStripColor(isTopStrip)) && this.evalDepth > 0) {
+        Text(`D${this.evalDepth}`)
+          .fontSize(10.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(AtelierPalette.SILVER_DIM)
+          .letterSpacing(0.8)
+      }
+    }
+    .width(this.boardSizeVp)
+    .height(36)
+    .padding({ left: 6, right: 6 })
+    .rotate({
+      angle: (isTopStrip && this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face') ? 180 : 0
+    })
+  }
+
+  // =========================================================================
+  // 暗场高通透液态玻璃弹层 1：兵升变选择器（面对面模式黑方自动 180° 倒置）
   // =========================================================================
   @Builder
   PromotionGlassOverlay() {
@@ -1258,75 +1000,98 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(14, 29, 36, 0.28)')
+        .backgroundColor('rgba(5, 6, 10, 0.54)')
         .onClick(() => {
           this.pendingPromotionMoves = [];
         })
 
-      Column({ space: 14 }) {
-        Row() {
-          Text('兵升变 · PROMOTION')
-            .fontSize(13)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-            .letterSpacing(1.2)
-          Blank()
-          RegistrationMark({ markSize: 16 })
-        }
-        .width('100%')
+      Stack({ alignContent: Alignment.Top }) {
+        Column({ space: 16 }) {
+          Text('PROMOTION  ·  兵升变')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_GOLD)
+            .letterSpacing(2.2)
+            .width('100%')
+            .textAlign(TextAlign.Center)
 
-        Row({ space: 8 }) {
-          ForEach(PROMOTION_CHOICES, (choice: PromotionChoice) => {
-            Column({ space: 4 }) {
-              Text(this.currentTurn === 'w' ? choice.glyphWhite : choice.glyphBlack)
-                .fontSize(30)
-                .fontColor(AtelierPalette.INK)
-              Text(`${choice.zhLabel} ${choice.enCode}`)
-                .fontSize(12)
-                .fontWeight(FontWeight.Bolder)
-                .fontColor(AtelierPalette.COBALT)
-            }
-            .layoutWeight(1)
-            .height(78)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(AtelierPalette.PAPER_CARD)
-            .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-            .onClick(() => {
-              this.selectPromotion(choice.kind);
-            })
-          }, (choice: PromotionChoice) => choice.kind)
+          Row({ space: 10 }) {
+            ForEach(PROMOTION_CHOICES, (choice: PromotionChoice) => {
+              Column({ space: 4 }) {
+                Text(this.currentTurn === 'w' ? choice.glyphWhite : choice.glyphBlack)
+                  .fontSize(30)
+                  .fontColor(AtelierPalette.WARM_WHITE)
+                Text(choice.zhLabel)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(AtelierPalette.WARM_GOLD)
+              }
+              .layoutWeight(1)
+              .height(78)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(16)
+              .backgroundColor('rgba(255, 255, 255, 0.08)')
+              .border({
+                width: { top: 1, bottom: 0.7, left: 0.7, right: 0.7 },
+                color: {
+                  top: 'rgba(255, 255, 255, 0.35)',
+                  bottom: 'rgba(228, 192, 99, 0.25)',
+                  left: 'rgba(255, 255, 255, 0.12)',
+                  right: 'rgba(255, 255, 255, 0.12)'
+                }
+              })
+              .onClick(() => {
+                this.selectPromotion(choice.kind);
+              })
+            }, (choice: PromotionChoice) => choice.kind)
+          }
+          .width('100%')
         }
         .width('100%')
+        .padding(22)
+        .borderRadius(AtelierMetrics.SHEET_RADIUS)
+        .backgroundEffect({
+          radius: 40,
+          saturation: 1.85,
+          brightness: 1.15,
+          color: AtelierPalette.GLASS_SHEET_FILL
+        })
+        .systemMaterial(this.sheetGlassMaterial)
+        .border({
+          width: { top: 1.3, bottom: 0.9, left: 0.8, right: 0.8 },
+          color: {
+            top: AtelierPalette.GLASS_GLINT_TOP,
+            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            left: AtelierPalette.GLASS_GLINT_SIDE,
+            right: AtelierPalette.GLASS_GLINT_SIDE
+          }
+        })
+        .shadow({ radius: 44, color: 'rgba(0, 0, 0, 0.65)', offsetX: 0, offsetY: 16 })
+
+        Row()
+          .width('52%')
+          .height(1.1)
+          .linearGradient({
+            angle: 90,
+            colors: [
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.0)', 1.0]
+            ]
+          })
+          .margin({ top: 0.8 })
+          .hitTestBehavior(HitTestMode.None)
       }
-      .width('88%')
+      .width('86%')
       .constraintSize({ maxWidth: 360 })
-      .padding(20)
-      .borderRadius(AtelierMetrics.GLASS_SHEET_RADIUS)
-      .backgroundEffect({
-        radius: 32,
-        saturation: 1.4,
-        brightness: 1.06,
-        color: AtelierPalette.GLASS_TINT_SHEET
-      })
-      .systemMaterial(this.sheetGlassMaterial)
-      .border({
-        width: { top: 1.4, bottom: 1, left: 1, right: 1 },
-        color: {
-          top: AtelierPalette.GLASS_GLINT,
-          bottom: AtelierPalette.GLASS_BORDER,
-          left: 'rgba(255,255,255,0.6)',
-          right: 'rgba(255,255,255,0.6)'
-        }
-      })
-      .shadow({ radius: 34, color: 'rgba(14, 29, 36, 0.22)', offsetX: 0, offsetY: 14 })
       .rotate({
         angle: (this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face' && this.currentTurn === 'b')
           ? 180
           : 0
       })
       .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 }).combine(TransitionEffect.OPACITY).animation({
-        duration: 240,
-        curve: curves.springMotion(0.42, 0.8)
+        duration: 260,
+        curve: curves.springMotion(0.4, 0.78)
       }))
     }
     .width('100%')
@@ -1334,7 +1099,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 液态玻璃弹层 2：局内快捷设定（着墨磨砂液态玻璃面板）
+  // 暗场高通透液态玻璃弹层 2：局内快捷设定面板
   // =========================================================================
   @Builder
   SettingsGlassOverlay() {
@@ -1342,56 +1107,59 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(14, 29, 36, 0.28)')
+        .backgroundColor('rgba(5, 6, 10, 0.52)')
         .onClick(() => {
           this.showSettingsSheet = false;
         })
 
-      Column({ space: 14 }) {
-        // 顶部高光拉手 + 标题
-        Row()
-          .width(40)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(AtelierPalette.INK_SUBTLE)
-
-        Row() {
-          Text('对局设定 · SETTINGS')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-            .letterSpacing(0.8)
-          Blank()
-          Text('关闭')
-            .fontSize(13)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.COBALT)
-            .padding({ left: 10, right: 4, top: 4, bottom: 4 })
-            .onClick(() => {
-              this.showSettingsSheet = false;
-            })
-        }
-        .width('100%')
-
-        // 切换模式
-        Column({ space: 6 }) {
-          Text('对弈模式')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK_MUTED)
-            .letterSpacing(1.0)
-            .width('100%')
+      Stack({ alignContent: Alignment.Top }) {
+        Column({ space: 18 }) {
+          Row()
+            .width(38)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor('rgba(243, 239, 232, 0.28)')
 
           Row() {
+            Column({ space: 2 }) {
+              Text('SETTINGS')
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.WARM_GOLD)
+                .letterSpacing(2.0)
+              Text('对局设定')
+                .fontSize(18)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.WARM_WHITE)
+            }
+            .alignItems(HorizontalAlign.Start)
+
+            Blank()
+
+            Text('完成')
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(AtelierPalette.WARM_GOLD)
+              .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
+              .backgroundColor('rgba(228, 192, 99, 0.14)')
+              .onClick(() => {
+                this.showSettingsSheet = false;
+              })
+          }
+          .width('100%')
+
+          // 模式切换胶囊
+          Row({ space: 6 }) {
             Text('人机 Stockfish')
               .fontSize(13)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(this.gameMode === 'ai' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              .backgroundColor(this.gameMode === 'ai' ? AtelierPalette.COBALT : AtelierPalette.PAPER_CARD)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.gameMode === 'ai' ? AtelierPalette.FILM_BLACK : AtelierPalette.WARM_WHITE)
+              .backgroundColor(this.gameMode === 'ai' ? AtelierPalette.WARM_GOLD : 'rgba(255, 255, 255, 0.06)')
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .height(42)
-              .border({ width: { right: AtelierMetrics.RULE_WIDTH }, color: AtelierPalette.INK })
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
               .onClick(() => {
                 if (this.gameMode !== 'ai') {
                   this.startMatch('ai');
@@ -1400,12 +1168,13 @@ struct Index {
 
             Text('同机双人 2P')
               .fontSize(13)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(this.gameMode === 'local' ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-              .backgroundColor(this.gameMode === 'local' ? AtelierPalette.VIRIDIAN : AtelierPalette.PAPER_CARD)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.gameMode === 'local' ? AtelierPalette.FILM_BLACK : AtelierPalette.WARM_WHITE)
+              .backgroundColor(this.gameMode === 'local' ? AtelierPalette.WARM_GOLD : 'rgba(255, 255, 255, 0.06)')
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .height(42)
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
               .onClick(() => {
                 if (this.gameMode !== 'local') {
                   this.startMatch('local');
@@ -1413,120 +1182,143 @@ struct Index {
               })
           }
           .width('100%')
-          .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-        }
+          .padding(4)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundColor('rgba(255, 255, 255, 0.05)')
 
-        if (this.gameMode === 'ai') {
-          // 实时调整 Stockfish 难度（无需重开立即生效）
-          Column({ space: 6 }) {
-            Text(`STOCKFISH 棋力（当前：${this.getCurrentPreset().label} · ${this.getCurrentPreset().eloTag}）`)
-              .fontSize(11)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.INK_MUTED)
+          if (this.gameMode === 'ai') {
+            Column({ space: 8 }) {
+              Text(`STOCKFISH 棋力  ·  ${this.getCurrentPreset().eloTag}`)
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.SILVER)
+                .letterSpacing(1.2)
+                .width('100%')
+
+              Row({ space: 4 }) {
+                ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
+                  Text(preset.label)
+                    .fontSize(12)
+                    .fontWeight(this.selectedDifficultyIdx === index ? FontWeight.Bold : FontWeight.Regular)
+                    .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.WARM_GOLD : AtelierPalette.SILVER)
+                    .textAlign(TextAlign.Center)
+                    .layoutWeight(1)
+                    .height(36)
+                    .borderRadius(AtelierMetrics.PILL_RADIUS)
+                    .backgroundColor(
+                      this.selectedDifficultyIdx === index
+                        ? 'rgba(228, 192, 99, 0.16)'
+                        : 'rgba(255, 255, 255, 0.05)'
+                    )
+                    .border({
+                      width: this.selectedDifficultyIdx === index ? 0.9 : 0,
+                      color: this.selectedDifficultyIdx === index ? 'rgba(228, 192, 99, 0.5)' : Color.Transparent
+                    })
+                    .onClick(() => {
+                      this.selectedDifficultyIdx = index;
+                    })
+                }, (preset: AiDifficultyPreset) => preset.id)
+              }
               .width('100%')
-
-            Row() {
-              ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
-                Text(preset.label)
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Bolder)
-                  .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.PAPER_CARD : AtelierPalette.INK)
-                  .backgroundColor(this.selectedDifficultyIdx === index ? AtelierPalette.COBALT : AtelierPalette.PAPER_CARD)
-                  .textAlign(TextAlign.Center)
-                  .layoutWeight(1)
-                  .height(40)
-                  .border({
-                    width: { right: index < AI_DIFFICULTY_PRESETS.length - 1 ? 1.5 : 0 },
-                    color: AtelierPalette.INK
-                  })
-                  .onClick(() => {
-                    this.selectedDifficultyIdx = index;
-                  })
-              }, (preset: AiDifficultyPreset) => preset.id)
             }
-            .width('100%')
-            .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
           }
-        }
 
-        // 翻转棋盘 / 面对面视角
-        Row({ space: 10 }) {
-          Button(this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°')
-            .type(ButtonType.Normal)
-            .fontSize(13)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.INK)
-            .backgroundColor(AtelierPalette.PAPER_CARD)
-            .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-            .borderRadius(0)
-            .height(44)
-            .layoutWeight(1)
-            .onClick(() => {
-              this.boardFlipped = !this.boardFlipped;
-              this.boardVersion++;
-              this.showSettingsSheet = false;
-            })
-
-          if (this.gameMode === 'local') {
-            Button(this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面')
-              .type(ButtonType.Normal)
+          Row({ space: 10 }) {
+            Button(this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°')
+              .type(ButtonType.Capsule)
               .fontSize(13)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .backgroundColor(AtelierPalette.VIRIDIAN)
-              .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-              .borderRadius(0)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(AtelierPalette.WARM_WHITE)
+              .backgroundColor('rgba(255, 255, 255, 0.10)')
+              .border({ width: 0.8, color: 'rgba(255, 255, 255, 0.24)' })
               .height(44)
               .layoutWeight(1)
               .onClick(() => {
-                this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                this.boardFlipped = !this.boardFlipped;
                 this.boardVersion++;
                 this.showSettingsSheet = false;
               })
-          } else {
-            Button(this.humanColor === 'w' ? '换执黑重开' : '换执白重开')
-              .type(ButtonType.Normal)
-              .fontSize(13)
-              .fontWeight(FontWeight.Bolder)
-              .fontColor(AtelierPalette.PAPER_CARD)
-              .backgroundColor(AtelierPalette.VIRIDIAN)
-              .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-              .borderRadius(0)
-              .height(44)
-              .layoutWeight(1)
-              .onClick(() => {
-                this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
-                this.startMatch('ai');
-              })
+
+            if (this.gameMode === 'local') {
+              Button(this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面')
+                .type(ButtonType.Capsule)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.FILM_BLACK)
+                .backgroundColor(AtelierPalette.WARM_GOLD)
+                .height(44)
+                .layoutWeight(1)
+                .onClick(() => {
+                  this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                  this.boardVersion++;
+                  this.showSettingsSheet = false;
+                })
+            } else {
+              Button(this.humanColor === 'w' ? '换执黑重开' : '换执白重开')
+                .type(ButtonType.Capsule)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(AtelierPalette.FILM_BLACK)
+                .backgroundColor(AtelierPalette.WARM_GOLD)
+                .height(44)
+                .layoutWeight(1)
+                .onClick(() => {
+                  this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
+                  this.startMatch('ai');
+                })
+            }
           }
+          .width('100%')
         }
         .width('100%')
+        .padding({ left: 22, right: 22, top: 14, bottom: 24 })
+        .borderRadius(AtelierMetrics.SHEET_RADIUS)
+        .backgroundEffect({
+          radius: 42,
+          saturation: 1.9,
+          brightness: 1.16,
+          color: AtelierPalette.GLASS_SHEET_FILL
+        })
+        .systemMaterial(this.sheetGlassMaterial)
+        .linearGradient({
+          angle: 180,
+          colors: [
+            ['rgba(255, 255, 255, 0.14)', 0.0],
+            ['rgba(255, 255, 255, 0.03)', 0.35],
+            ['rgba(20, 24, 33, 0.08)', 1.0]
+          ]
+        })
+        .border({
+          width: { top: 1.3, bottom: 0.9, left: 0.85, right: 0.85 },
+          color: {
+            top: AtelierPalette.GLASS_GLINT_TOP,
+            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            left: AtelierPalette.GLASS_GLINT_SIDE,
+            right: AtelierPalette.GLASS_GLINT_SIDE
+          }
+        })
+        .shadow({ radius: 46, color: 'rgba(0, 0, 0, 0.65)', offsetX: 0, offsetY: -8 })
+
+        Row()
+          .width('56%')
+          .height(1.1)
+          .linearGradient({
+            angle: 90,
+            colors: [
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.0)', 1.0]
+            ]
+          })
+          .margin({ top: 0.8 })
+          .hitTestBehavior(HitTestMode.None)
       }
-      .width('94%')
+      .width('92%')
       .constraintSize({ maxWidth: 420 })
-      .padding({ left: 18, right: 18, top: 12, bottom: 20 })
-      .margin({ bottom: this.getBottomSafeVp() + 12 })
-      .borderRadius(AtelierMetrics.GLASS_SHEET_RADIUS)
-      .backgroundEffect({
-        radius: 34,
-        saturation: 1.45,
-        brightness: 1.05,
-        color: AtelierPalette.GLASS_TINT_SHEET
-      })
-      .systemMaterial(this.sheetGlassMaterial)
-      .border({
-        width: { top: 1.4, bottom: 1, left: 1, right: 1 },
-        color: {
-          top: AtelierPalette.GLASS_GLINT,
-          bottom: AtelierPalette.GLASS_BORDER,
-          left: 'rgba(255,255,255,0.6)',
-          right: 'rgba(255,255,255,0.6)'
-        }
-      })
-      .shadow({ radius: 36, color: 'rgba(14, 29, 36, 0.22)', offsetX: 0, offsetY: -6 })
+      .margin({ bottom: this.getBottomSafeVp() + 14 })
       .transition(TransitionEffect.translate({ y: 40 }).combine(TransitionEffect.OPACITY).animation({
         duration: 280,
-        curve: curves.springMotion(0.45, 0.82)
+        curve: curves.springMotion(0.42, 0.8)
       }))
     }
     .width('100%')
@@ -1534,7 +1326,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 液态玻璃弹层 3：终局瑞士海报结算卡
+  // 暗场高通透液态玻璃弹层 3：终局电影字幕结算卡
   // =========================================================================
   @Builder
   ResultGlassOverlay() {
@@ -1542,99 +1334,89 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(14, 29, 36, 0.32)')
+        .backgroundColor('rgba(5, 6, 10, 0.58)')
         .onClick(() => {
           this.showResultSheet = false;
         })
 
-      Column({ space: 14 }) {
-        Row() {
-          Text('GAME FINISHED · 终局')
+      Stack({ alignContent: Alignment.Top }) {
+        Column({ space: 14 }) {
+          Text('FINALE  ·  终局')
             .fontSize(11)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.COBALT)
-            .letterSpacing(1.2)
-          Blank()
-          RegistrationMark({ markSize: 18 })
-        }
-        .width('100%')
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_GOLD)
+            .letterSpacing(2.4)
 
-        Text(this.getGameOverHeadline())
-          .fontSize(46)
-          .fontWeight(FontWeight.Bolder)
-          .fontColor(AtelierPalette.INK)
-          .lineHeight(46)
-          .letterSpacing(-1.5)
-          .width('100%')
+          Text(this.getGameOverHeadline())
+            .fontSize(38)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_WHITE)
+            .letterSpacing(-0.5)
 
-        Text(this.getGameOverSubtitle())
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AtelierPalette.INK_MUTED)
-          .letterSpacing(0.8)
-          .width('100%')
-
-        Row() {
-          Text(`共 ${this.moveHistory.length} 步`)
+          Text(`${this.getGameOverSubtitle()}  ·  共 ${this.moveHistory.length} 步`)
             .fontSize(12)
-            .fontWeight(FontWeight.Bolder)
-            .fontColor(AtelierPalette.PAPER_CARD)
-            .backgroundColor(AtelierPalette.VIRIDIAN)
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-          Blank()
-          Text('点击空白处可查看终局棋盘')
-            .fontSize(11)
-            .fontColor(AtelierPalette.INK_SUBTLE)
+            .fontColor(AtelierPalette.SILVER)
+            .margin({ bottom: 8 })
+
+          CinematicGoldButton({
+            icon: '↻',
+            label: '再来一局',
+            onAction: () => {
+              this.startMatch(this.gameMode);
+            }
+          })
+
+          Button('返回首页')
+            .type(ButtonType.Capsule)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(AtelierPalette.WARM_WHITE)
+            .backgroundColor('rgba(255, 255, 255, 0.10)')
+            .border({ width: 0.9, color: 'rgba(255, 255, 255, 0.25)' })
+            .width('100%')
+            .height(48)
+            .onClick(() => {
+              this.returnHome();
+            })
         }
         .width('100%')
-        .margin({ top: 2 })
-
-        RisoBlockButton({
-          label: '再来一局',
-          subLabel: 'REMATCH',
-          bgColor: AtelierPalette.INK,
-          activeBgColor: AtelierPalette.COBALT,
-          compact: true,
-          onAction: () => {
-            this.startMatch(this.gameMode);
+        .padding(26)
+        .alignItems(HorizontalAlign.Center)
+        .borderRadius(AtelierMetrics.SHEET_RADIUS)
+        .backgroundEffect({
+          radius: 42,
+          saturation: 1.9,
+          brightness: 1.15,
+          color: AtelierPalette.GLASS_SHEET_FILL
+        })
+        .systemMaterial(this.sheetGlassMaterial)
+        .border({
+          width: { top: 1.3, bottom: 0.9, left: 0.85, right: 0.85 },
+          color: {
+            top: AtelierPalette.GLASS_GLINT_TOP,
+            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            left: AtelierPalette.GLASS_GLINT_SIDE,
+            right: AtelierPalette.GLASS_GLINT_SIDE
           }
         })
+        .shadow({ radius: 48, color: 'rgba(0, 0, 0, 0.68)', offsetX: 0, offsetY: 18 })
 
-        Button('返回海报首页')
-          .type(ButtonType.Normal)
-          .fontSize(13)
-          .fontWeight(FontWeight.Bolder)
-          .fontColor(AtelierPalette.INK)
-          .backgroundColor(AtelierPalette.PAPER_CARD)
-          .border({ width: AtelierMetrics.RULE_WIDTH, color: AtelierPalette.INK })
-          .borderRadius(0)
-          .width('100%')
-          .height(44)
-          .onClick(() => {
-            this.returnHome();
+        Row()
+          .width('56%')
+          .height(1.1)
+          .linearGradient({
+            angle: 90,
+            colors: [
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.0)', 1.0]
+            ]
           })
+          .margin({ top: 0.8 })
+          .hitTestBehavior(HitTestMode.None)
       }
-      .width('86%')
-      .constraintSize({ maxWidth: 360 })
-      .padding(22)
-      .borderRadius(AtelierMetrics.GLASS_SHEET_RADIUS)
-      .backgroundEffect({
-        radius: 34,
-        saturation: 1.45,
-        brightness: 1.06,
-        color: AtelierPalette.GLASS_TINT_SHEET
-      })
-      .systemMaterial(this.sheetGlassMaterial)
-      .border({
-        width: { top: 1.4, bottom: 1, left: 1, right: 1 },
-        color: {
-          top: AtelierPalette.GLASS_GLINT,
-          bottom: AtelierPalette.GLASS_BORDER,
-          left: 'rgba(255,255,255,0.6)',
-          right: 'rgba(255,255,255,0.6)'
-        }
-      })
-      .shadow({ radius: 38, color: 'rgba(14, 29, 36, 0.24)', offsetX: 0, offsetY: 16 })
+      .width('84%')
+      .constraintSize({ maxWidth: 356 })
     }
     .width('100%')
     .height('100%')

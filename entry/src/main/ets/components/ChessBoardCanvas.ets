@@ -1,9 +1,10 @@
 /**
- * 高工艺矢量国际象棋棋盘（Canvas 渲染）
+ * 电影暗场矢量国际象棋棋盘（Canvas 渲染）
  * 特点：
- * 1. 瑞士海报硬朗边框 + 清新矿物蓝绿棋格 + 细腻 Riso 套印落子微影
- * 2. 原生矢量几何雕塑风国际象棋棋子（绝不使用廉价系统 Emoji）
- * 3. 同机双人面对面模式自动将黑方棋子旋转 180°，让对面棋手顺向直视
+ * 1. 柔和暗板岩棋格 + 16vp 玻璃圆角细框 + 轻盈环境浮影
+ * 2. 暖象牙白棋与黑曜石黑棋（黑棋自带柔和银白微光轮廓，在暗场中雕塑感十足）
+ * 3. 暖金高亮轨迹、合法点位与 Stockfish 提示箭头
+ * 4. 同机双人面对面模式下，黑方棋子自动旋转 180°
  */
 import {
   ChessMove,
@@ -46,7 +47,6 @@ export struct ChessBoardCanvas {
     if (this.pendingRenderTimer !== -1) {
       clearTimeout(this.pendingRenderTimer);
     }
-    // 合并同一帧内多个 @Prop 变更，确保全部属性同步完毕后再重绘 Canvas
     this.pendingRenderTimer = setTimeout(() => {
       this.pendingRenderTimer = -1;
       if (this.isCanvasReady) {
@@ -60,6 +60,8 @@ export struct ChessBoardCanvas {
       Canvas(this.ctx)
         .width(this.boardSize)
         .height(this.boardSize)
+        .borderRadius(AtelierMetrics.BOARD_RADIUS)
+        .clip(true)
         .onReady(() => {
           this.isCanvasReady = true;
           this.renderBoard();
@@ -76,11 +78,26 @@ export struct ChessBoardCanvas {
           this.onSquareTap(boardRow, boardCol);
         })
     }
-    .width(this.boardSize + AtelierMetrics.RULE_WIDTH * 2)
-    .height(this.boardSize + AtelierMetrics.RULE_WIDTH * 2)
-    .backgroundColor(AtelierPalette.INK)
-    .padding(AtelierMetrics.RULE_WIDTH)
-    .borderRadius(AtelierMetrics.POSTER_RADIUS)
+    .width(this.boardSize + 2)
+    .height(this.boardSize + 2)
+    .padding(1)
+    .borderRadius(AtelierMetrics.BOARD_RADIUS + 1)
+    .backgroundColor(AtelierPalette.CARD_DARK)
+    .border({
+      width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
+      color: {
+        top: 'rgba(243, 239, 232, 0.30)',
+        bottom: 'rgba(228, 192, 99, 0.18)',
+        left: 'rgba(243, 239, 232, 0.12)',
+        right: 'rgba(243, 239, 232, 0.12)'
+      }
+    })
+    .shadow({
+      radius: 42,
+      color: 'rgba(0, 0, 0, 0.62)',
+      offsetX: 0,
+      offsetY: 18
+    })
   }
 
   private renderBoard(): void {
@@ -92,7 +109,7 @@ export struct ChessBoardCanvas {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, size, size);
 
-    // 1. 绘制 64 棋格底色
+    // 1. 绘制 64 电影暗场板岩棋格
     for (let vr = 0; vr < 8; vr++) {
       for (let vc = 0; vc < 8; vc++) {
         const br = this.boardFlipped ? 7 - vr : vr;
@@ -103,56 +120,48 @@ export struct ChessBoardCanvas {
 
         ctx.fillStyle = isLight ? AtelierPalette.BOARD_LIGHT : AtelierPalette.BOARD_DARK;
         ctx.fillRect(x, y, cell + 0.5, cell + 0.5);
-
-        // 暗格叠加极轻微 Riso 印刷微网点（克制质感）
-        if (!isLight) {
-          ctx.fillStyle = 'rgba(14, 29, 36, 0.045)';
-          const step = cell / 5;
-          for (let dy = step * 0.6; dy < cell; dy += step) {
-            for (let dx = step * 0.6; dx < cell; dx += step) {
-              ctx.beginPath();
-              ctx.arc(x + dx, y + dy, 0.75, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-        }
       }
     }
 
-    // 2. 绘制上一步落子轨迹（钴蓝套印叠层 + 边角对位线）
+    // 2. 绘制上一步落子暖金柔光轨迹
     if (this.lastMove) {
       this.drawSquareHighlight(this.lastMove.fromRow, this.lastMove.fromCol, cell, AtelierPalette.BOARD_LAST_FROM, false);
       this.drawSquareHighlight(this.lastMove.toRow, this.lastMove.toCol, cell, AtelierPalette.BOARD_LAST_TO, true);
     }
 
-    // 3. 绘制选中棋格（翠绿高亮 + 2px 瑞士内框）
+    // 3. 绘制选中棋格（暖金高光内框）
     if (this.selectedSquare) {
       const sv = this.toVisual(this.selectedSquare.row, this.selectedSquare.col);
       const x = sv.col * cell;
       const y = sv.row * cell;
       ctx.fillStyle = AtelierPalette.BOARD_SELECTED;
       ctx.fillRect(x, y, cell, cell);
-      ctx.strokeStyle = AtelierPalette.INK;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = AtelierPalette.WARM_GOLD;
+      ctx.lineWidth = 1.6;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
 
-    // 4. 绘制将军警示（印章朱红）
+    // 4. 绘制将军警示暗红光晕
     if (this.checkedKingSquare) {
       const kv = this.toVisual(this.checkedKingSquare.row, this.checkedKingSquare.col);
       const x = kv.col * cell;
       const y = kv.row * cell;
-      ctx.fillStyle = AtelierPalette.CHECK_GLOW;
+      const cx = x + cell / 2;
+      const cy = y + cell / 2;
+      const grad = ctx.createRadialGradient(cx, cy, cell * 0.08, cx, cy, cell * 0.65);
+      grad.addColorStop(0, 'rgba(224, 90, 90, 0.58)');
+      grad.addColorStop(1, 'rgba(224, 90, 90, 0.06)');
+      ctx.fillStyle = grad;
       ctx.fillRect(x, y, cell, cell);
       ctx.strokeStyle = AtelierPalette.CHECK_STAMP;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(x + 1.5, y + 1.5, cell - 3, cell - 3);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
 
-    // 5. 绘制棋盘坐标（严格瑞士小号粗体无衬线）
+    // 5. 绘制克制细腻的坐标角标
     this.drawCoordinates(cell);
 
-    // 6. 绘制所有棋子（同机双人面对面模式下，黑棋旋转 180°）
+    // 6. 绘制雕塑感棋子（同机面对面模式黑棋自动旋转 180°）
     const isFaceToFace = this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face';
     for (let br = 0; br < 8; br++) {
       if (!this.boardMatrix[br]) {
@@ -171,12 +180,12 @@ export struct ChessBoardCanvas {
       }
     }
 
-    // 7. 绘制 Stockfish 提示箭头（位于棋子之上清晰可读）
+    // 7. 绘制 Stockfish 暖金提示箭头
     if (this.hintMove) {
       this.drawHintArrow(this.hintMove, cell);
     }
 
-    // 8. 绘制合法目标格指示点 / 吃子框（位于棋子之上清晰可读）
+    // 8. 绘制合法目标点与可吃子光环
     this.drawLegalMoveHints(cell);
   }
 
@@ -187,7 +196,7 @@ export struct ChessBoardCanvas {
     };
   }
 
-  private drawSquareHighlight(row: number, col: number, cell: number, fill: string, drawBrackets: boolean): void {
+  private drawSquareHighlight(row: number, col: number, cell: number, fill: string, drawRim: boolean): void {
     const v = this.toVisual(row, col);
     const x = v.col * cell;
     const y = v.row * cell;
@@ -195,48 +204,36 @@ export struct ChessBoardCanvas {
     ctx.fillStyle = fill;
     ctx.fillRect(x, y, cell, cell);
 
-    if (drawBrackets) {
-      const len = cell * 0.22;
-      ctx.strokeStyle = AtelierPalette.COBALT;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      // 左上角标
-      ctx.moveTo(x + 2, y + 2 + len);
-      ctx.lineTo(x + 2, y + 2);
-      ctx.lineTo(x + 2 + len, y + 2);
-      // 右下角标
-      ctx.moveTo(x + cell - 2 - len, y + cell - 2);
-      ctx.lineTo(x + cell - 2, y + cell - 2);
-      ctx.lineTo(x + cell - 2, y + cell - 2 - len);
-      ctx.stroke();
+    if (drawRim) {
+      ctx.strokeStyle = 'rgba(228, 192, 99, 0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
   }
 
   private drawCoordinates(cell: number): void {
     const ctx = this.ctx;
-    const fontSize = Math.max(8, Math.round(cell * 0.21));
-    ctx.font = `700 ${fontSize}vp sans-serif`;
+    const fontSize = Math.max(8, Math.round(cell * 0.20));
+    ctx.font = `500 ${fontSize}vp sans-serif`;
 
-    // 左侧行号 1-8
     for (let vr = 0; vr < 8; vr++) {
       const br = this.boardFlipped ? 7 - vr : vr;
       const bc = this.boardFlipped ? 7 : 0;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? AtelierPalette.VIRIDIAN : AtelierPalette.INK;
+      ctx.fillStyle = isLight ? 'rgba(243, 239, 232, 0.44)' : 'rgba(154, 166, 184, 0.44)';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(RANKS[br], 3, vr * cell + 2.5);
+      ctx.fillText(RANKS[br], 3.5, vr * cell + 3);
     }
 
-    // 底部列号 a-h
     for (let vc = 0; vc < 8; vc++) {
       const br = this.boardFlipped ? 0 : 7;
       const bc = this.boardFlipped ? 7 - vc : vc;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? AtelierPalette.VIRIDIAN : AtelierPalette.INK;
+      ctx.fillStyle = isLight ? 'rgba(243, 239, 232, 0.44)' : 'rgba(154, 166, 184, 0.44)';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(FILES[bc], (vc + 1) * cell - 3, 8 * cell - 2);
+      ctx.fillText(FILES[bc], (vc + 1) * cell - 3.5, 8 * cell - 2.5);
     }
   }
 
@@ -257,37 +254,18 @@ export struct ChessBoardCanvas {
       const cy = y + cell / 2;
 
       if (move.captured) {
-        // 可吃子格：四角翠绿实线折角框（硬核瑞士几何标示）
-        const corner = cell * 0.24;
-        ctx.strokeStyle = AtelierPalette.VIRIDIAN;
-        ctx.lineWidth = 2.6;
+        // 可吃子格：精致暖金圆环
         ctx.beginPath();
-        // 左上
-        ctx.moveTo(x + 3, y + 3 + corner);
-        ctx.lineTo(x + 3, y + 3);
-        ctx.lineTo(x + 3 + corner, y + 3);
-        // 右上
-        ctx.moveTo(x + cell - 3 - corner, y + 3);
-        ctx.lineTo(x + cell - 3, y + 3);
-        ctx.lineTo(x + cell - 3, y + 3 + corner);
-        // 左下
-        ctx.moveTo(x + 3, y + cell - 3 - corner);
-        ctx.lineTo(x + 3, y + cell - 3);
-        ctx.lineTo(x + 3 + corner, y + cell - 3);
-        // 右下
-        ctx.moveTo(x + cell - 3 - corner, y + cell - 3);
-        ctx.lineTo(x + cell - 3, y + cell - 3);
-        ctx.lineTo(x + cell - 3, y + cell - 3 - corner);
+        ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2);
+        ctx.strokeStyle = AtelierPalette.WARM_GOLD;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
       } else {
-        // 合法空格：翠绿实心几何圆点 + 微墨描边
+        // 合法空格：柔和暖金光点
         ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.145, 0, Math.PI * 2);
-        ctx.fillStyle = AtelierPalette.VIRIDIAN;
+        ctx.arc(cx, cy, cell * 0.135, 0, Math.PI * 2);
+        ctx.fillStyle = AtelierPalette.BOARD_LEGAL_DOT;
         ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = AtelierPalette.PAPER_CARD;
-        ctx.stroke();
       }
     }
   }
@@ -303,19 +281,19 @@ export struct ChessBoardCanvas {
 
     const angle = Math.atan2(y2 - y1, x2 - x1);
     const headLen = cell * 0.34;
-    const shorten = cell * 0.14;
+    const shorten = cell * 0.12;
     const ex = x2 - Math.cos(angle) * shorten;
     const ey = y2 - Math.sin(angle) * shorten;
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(18, 86, 168, 0.82)';
-    ctx.fillStyle = 'rgba(18, 86, 168, 0.88)';
-    ctx.lineWidth = cell * 0.13;
-    ctx.lineCap = 'butt';
+    ctx.strokeStyle = AtelierPalette.BOARD_HINT_ARROW;
+    ctx.fillStyle = AtelierPalette.WARM_GOLD;
+    ctx.lineWidth = cell * 0.12;
+    ctx.lineCap = 'round';
 
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.lineTo(ex - Math.cos(angle) * headLen * 0.65, ey - Math.sin(angle) * headLen * 0.65);
+    ctx.lineTo(ex - Math.cos(angle) * headLen * 0.62, ey - Math.sin(angle) * headLen * 0.62);
     ctx.stroke();
 
     ctx.beginPath();
@@ -333,9 +311,6 @@ export struct ChessBoardCanvas {
     ctx.restore();
   }
 
-  /**
-   * 绘制高工艺建筑几何 Staunton 国际象棋棋子（含 Riso 印刷微偏移底影）
-   */
   private drawPiece(
     kind: PieceKind,
     color: PieceColor,
@@ -347,19 +322,19 @@ export struct ChessBoardCanvas {
     const ctx = this.ctx;
     const scale = cell / 100.0;
 
-    // 第一层：Riso 套印硬边微阴影（钴蓝微偏 1.8vp，零模糊）
+    // 1. 柔和电影投影
     ctx.save();
-    ctx.translate(cx + 1.8, cy + 1.8);
+    ctx.translate(cx, cy + 2.4);
     if (rotate180) {
       ctx.rotate(Math.PI);
     }
     ctx.scale(scale, scale);
     this.tracePiecePath(ctx, kind);
-    ctx.fillStyle = color === 'w' ? 'rgba(18, 86, 168, 0.24)' : 'rgba(14, 124, 107, 0.30)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
     ctx.fill();
     ctx.restore();
 
-    // 第二层：棋子实体与精致轮廓线
+    // 2. 棋子本体与轮廓
     ctx.save();
     ctx.translate(cx, cy);
     if (rotate180) {
@@ -368,28 +343,26 @@ export struct ChessBoardCanvas {
     ctx.scale(scale, scale);
 
     const fill = color === 'w' ? AtelierPalette.PIECE_WHITE_FILL : AtelierPalette.PIECE_BLACK_FILL;
-    const stroke = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_STROKE;
+    const stroke = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_RIM;
     const accent = color === 'w' ? AtelierPalette.PIECE_WHITE_ACCENT : AtelierPalette.PIECE_BLACK_ACCENT;
 
     this.tracePiecePath(ctx, kind);
     ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = color === 'w' ? 3.4 : 3.2;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = stroke;
     ctx.stroke();
 
-    // 第三层：棋子内部精致建筑细节线（赋予雕塑高级感）
-    this.drawPieceInteriorDetail(ctx, kind, stroke, accent);
-
+    // 3. 精致雕塑内线细节
+    this.drawPieceInteriorDetail(ctx, kind, color, accent);
     ctx.restore();
   }
 
   private tracePiecePath(ctx: CanvasRenderingContext2D, kind: PieceKind): void {
     ctx.beginPath();
     if (kind === 'p') {
-      // 兵：几何圆头 + 领环 + 建筑斜身底座
       ctx.arc(0, -21, 13.5, 0, Math.PI * 2);
       ctx.moveTo(-14, -6);
       ctx.lineTo(14, -6);
@@ -403,7 +376,6 @@ export struct ChessBoardCanvas {
       ctx.lineTo(-11, 2);
       ctx.closePath();
     } else if (kind === 'r') {
-      // 车：三齿棱堡城垛 + 刚直建筑塔身
       ctx.moveTo(-24, -33);
       ctx.lineTo(-13, -33);
       ctx.lineTo(-13, -22);
@@ -426,7 +398,6 @@ export struct ChessBoardCanvas {
       ctx.lineTo(-24, -14);
       ctx.closePath();
     } else if (kind === 'n') {
-      // 马：雕塑感折线马首轮廓 + 稳重基座
       ctx.moveTo(-26, 37);
       ctx.lineTo(26, 37);
       ctx.lineTo(26, 28);
@@ -443,7 +414,6 @@ export struct ChessBoardCanvas {
       ctx.lineTo(-26, 28);
       ctx.closePath();
     } else if (kind === 'b') {
-      // 象：圆顶冠珠 + 修长主教冠 + 领座
       ctx.arc(0, -35, 5.5, 0, Math.PI * 2);
       ctx.moveTo(0, -29);
       ctx.bezierCurveTo(19, -20, 21, 0, 12, 13);
@@ -457,7 +427,6 @@ export struct ChessBoardCanvas {
       ctx.bezierCurveTo(-21, 0, -19, -20, 0, -29);
       ctx.closePath();
     } else if (kind === 'q') {
-      // 后：五芒放射王冠 + 优雅收腰
       ctx.moveTo(-28, 37);
       ctx.lineTo(28, 37);
       ctx.lineTo(28, 28);
@@ -475,11 +444,8 @@ export struct ChessBoardCanvas {
       ctx.lineTo(-28, 28);
       ctx.closePath();
     } else if (kind === 'k') {
-      // 王：瑞士几何十字王冠 + 双瓣拱肩 + 建筑基台
-      // 顶部十字
       ctx.rect(-3.5, -42, 7, 18);
       ctx.rect(-10, -36, 20, 6.5);
-      // 王冠主体
       ctx.moveTo(-27, 37);
       ctx.lineTo(27, 37);
       ctx.lineTo(27, 28);
@@ -496,71 +462,67 @@ export struct ChessBoardCanvas {
   private drawPieceInteriorDetail(
     ctx: CanvasRenderingContext2D,
     kind: PieceKind,
-    stroke: string,
+    color: PieceColor,
     accent: string
   ): void {
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    // 统一底座水平装饰线
-    ctx.moveTo(-19, 28);
-    ctx.lineTo(19, 28);
+    ctx.moveTo(-18, 28);
+    ctx.lineTo(18, 28);
     ctx.stroke();
 
     if (kind === 'r') {
       ctx.beginPath();
-      ctx.moveTo(-16, -9);
-      ctx.lineTo(16, -9);
+      ctx.moveTo(-15, -9);
+      ctx.lineTo(15, -9);
       ctx.stroke();
     } else if (kind === 'b') {
-      // 主教冠经典斜切口
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.WARM_GOLD;
+      ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(-5, -14);
       ctx.lineTo(9, -3);
       ctx.stroke();
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(-11, 14);
       ctx.lineTo(11, 14);
       ctx.stroke();
     } else if (kind === 'n') {
-      // 马眼与鬃毛装饰线
-      ctx.fillStyle = accent;
+      ctx.fillStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.WARM_GOLD;
       ctx.beginPath();
-      ctx.arc(-9, -11, 3.0, 0, Math.PI * 2);
+      ctx.arc(-9, -11, 2.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(7, -21);
       ctx.quadraticCurveTo(15, -4, 9, 15);
       ctx.stroke();
     } else if (kind === 'q') {
-      // 王冠珠点
-      ctx.fillStyle = accent;
+      ctx.fillStyle = AtelierPalette.WARM_GOLD;
       const crownTips: number[][] = [[-31, -21], [-13, -30], [0, -35], [13, -30], [31, -21]];
       for (const pt of crownTips) {
         ctx.beginPath();
-        ctx.arc(pt[0], pt[1], 3.3, 0, Math.PI * 2);
+        ctx.arc(pt[0], pt[1], 3.1, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(-17, 17);
-      ctx.lineTo(17, 17);
+      ctx.moveTo(-16, 17);
+      ctx.lineTo(16, 17);
       ctx.stroke();
     } else if (kind === 'k') {
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = color === 'w' ? accent : AtelierPalette.WARM_GOLD;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(0, -8);
       ctx.lineTo(0, 17);
-      ctx.moveTo(-16, 17);
-      ctx.lineTo(16, 17);
+      ctx.moveTo(-15, 17);
+      ctx.lineTo(15, 17);
       ctx.stroke();
     }
   }

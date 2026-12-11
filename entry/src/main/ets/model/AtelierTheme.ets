@@ -1,80 +1,69 @@
 /**
- * Atelier Chess 设计系统令牌
- * 视觉融合：SwissPoster（主骨架） × Risograph（辅质感） × HarmonyOS Liquid Glass（浮层光感）
- * 配色主轴：用户定制清新冷调矿物蓝绿三墨版（深海墨 / 冰川钴蓝 / 植物翠绿 / 矿物棉纸）
+ * Atelier Chess 电影暗场 × 鸿蒙液态玻璃设计系统令牌
+ * 严格遵循 Cinematic 配色规范（#05060a / #141821 / #f3efe8 / #e4c063 / #9aa6b8）
+ * 配合高通透、强曲面高光与真实背景折射的液态玻璃材质层。
  */
 import { uiMaterial } from '@kit.ArkUI';
 
 export class AtelierPalette {
-  // 纸张底色与主墨色（瑞士海报对比骨架 + Riso 纸张微暖质感）
-  static readonly PAPER: string = '#F3F6F4';
-  static readonly PAPER_CARD: string = '#FAFDFB';
-  static readonly INK: string = '#0E1D24';
-  static readonly INK_MUTED: string = '#465D66';
-  static readonly INK_SUBTLE: string = '#7C939B';
+  // Cinematic 核心五色
+  static readonly FILM_BLACK: string = '#05060A';
+  static readonly CARD_DARK: string = '#141821';
+  static readonly CARD_ELEVATED: string = '#1B2130';
+  static readonly WARM_WHITE: string = '#F3EFE8';
+  static readonly WARM_GOLD: string = '#E4C063';
+  static readonly WARM_GOLD_BRIGHT: string = '#EFCE78';
+  static readonly SILVER: string = '#9AA6B8';
+  static readonly SILVER_DIM: string = 'rgba(154, 166, 184, 0.56)';
 
-  // 墨版一：冰川钴蓝（Cobalt Ink — 主强调蓝）
-  static readonly COBALT: string = '#1256A8';
-  static readonly COBALT_BRIGHT: string = '#2575D6';
-  static readonly COBALT_MIST: string = '#DDEBF8';
-  static readonly COBALT_OVERPRINT: string = 'rgba(18, 86, 168, 0.24)';
+  // 棋盘电影暗场柔和板岩配色（低刺眼、高质感、凸显棋子立体轮廓）
+  static readonly BOARD_LIGHT: string = '#2B3343';
+  static readonly BOARD_DARK: string = '#141925';
+  static readonly BOARD_FRAME_RIM: string = 'rgba(243, 239, 232, 0.16)';
+  static readonly BOARD_SELECTED: string = 'rgba(228, 192, 99, 0.34)';
+  static readonly BOARD_LAST_FROM: string = 'rgba(228, 192, 99, 0.13)';
+  static readonly BOARD_LAST_TO: string = 'rgba(228, 192, 99, 0.24)';
+  static readonly BOARD_LEGAL_DOT: string = 'rgba(228, 192, 99, 0.86)';
+  static readonly BOARD_HINT_ARROW: string = 'rgba(228, 192, 99, 0.86)';
 
-  // 墨版二：植物翠绿（Viridian Ink — 副强调绿）
-  static readonly VIRIDIAN: string = '#0E7C6B';
-  static readonly VIRIDIAN_BRIGHT: string = '#179E88';
-  static readonly VIRIDIAN_MIST: string = '#D7EFE8';
-  static readonly VIRIDIAN_OVERPRINT: string = 'rgba(14, 124, 107, 0.24)';
+  // 雕塑感白象牙 / 黑曜石棋子配色
+  static readonly PIECE_WHITE_FILL: string = '#F3EFE8';
+  static readonly PIECE_WHITE_STROKE: string = '#090C14';
+  static readonly PIECE_WHITE_ACCENT: string = '#CFA94E';
+  static readonly PIECE_BLACK_FILL: string = '#111724';
+  static readonly PIECE_BLACK_STROKE: string = '#020306';
+  static readonly PIECE_BLACK_ACCENT: string = '#AAB6C8';
+  static readonly PIECE_BLACK_RIM: string = 'rgba(243, 239, 232, 0.42)';
 
-  // 棋盘专属色：清爽护眼蓝绿矿物格
-  static readonly BOARD_LIGHT: string = '#F3F7F5';
-  static readonly BOARD_DARK: string = '#AED2C9';
-  static readonly BOARD_SELECTED: string = 'rgba(14, 124, 107, 0.42)';
-  static readonly BOARD_LAST_FROM: string = 'rgba(18, 86, 168, 0.18)';
-  static readonly BOARD_LAST_TO: string = 'rgba(18, 86, 168, 0.30)';
-  static readonly BOARD_HINT: string = 'rgba(23, 158, 136, 0.46)';
+  // 将军警示暗红光晕
+  static readonly CHECK_STAMP: string = '#E05A5A';
+  static readonly CHECK_GLOW: string = 'rgba(224, 90, 90, 0.36)';
 
-  // 棋子实体配色（白瓷与深海墨）
-  static readonly PIECE_WHITE_FILL: string = '#FCFDFC';
-  static readonly PIECE_WHITE_STROKE: string = '#0E1D24';
-  static readonly PIECE_WHITE_ACCENT: string = '#9EC4DC';
-  static readonly PIECE_BLACK_FILL: string = '#122933';
-  static readonly PIECE_BLACK_STROKE: string = '#071217';
-  static readonly PIECE_BLACK_ACCENT: string = '#8EC9BE';
-
-  // 仅用于将军警示的印章朱红（极小面积克制使用）
-  static readonly CHECK_STAMP: string = '#C93A2B';
-  static readonly CHECK_GLOW: string = 'rgba(201, 58, 43, 0.34)';
-
-  // 液态玻璃表面着色与高光
-  static readonly GLASS_TINT_CLEAR: string = 'rgba(243, 249, 247, 0.62)';
-  static readonly GLASS_TINT_SHEET: string = 'rgba(244, 249, 247, 0.86)';
-  static readonly GLASS_TINT_DARK: string = 'rgba(14, 29, 36, 0.72)';
-  static readonly GLASS_GLINT: string = 'rgba(255, 255, 255, 0.84)';
-  static readonly GLASS_BORDER: string = 'rgba(14, 29, 36, 0.14)';
-  static readonly GLASS_LIGHT_FEEDBACK: string = '#C7EFE6';
+  // 高通透液态玻璃表面层与高光边
+  static readonly GLASS_CLEAR_FILL: string = 'rgba(255, 255, 255, 0.09)';
+  static readonly GLASS_CLEAR_PRESSED: string = 'rgba(255, 255, 255, 0.17)';
+  static readonly GLASS_SHEET_FILL: string = 'rgba(20, 24, 33, 0.72)';
+  static readonly GLASS_GLINT_TOP: string = 'rgba(255, 255, 255, 0.56)';
+  static readonly GLASS_GLINT_GOLD: string = 'rgba(228, 192, 99, 0.32)';
+  static readonly GLASS_GLINT_SIDE: string = 'rgba(255, 255, 255, 0.15)';
+  static readonly GLASS_GLINT_BOTTOM: string = 'rgba(243, 239, 232, 0.24)';
+  static readonly GLASS_LIGHT_FEEDBACK: string = '#EFCE78';
+  static readonly GOLD_SHADOW: string = 'rgba(228, 192, 99, 0.28)';
 }
 
 export class AtelierMetrics {
-  // SwissPoster 硬核结构规则
-  static readonly RULE_WIDTH: number = 2;
-  static readonly THIN_RULE: number = 1;
-  static readonly POSTER_RADIUS: number = 0;
+  static readonly CARD_RADIUS: number = 14;
+  static readonly BOARD_RADIUS: number = 16;
+  static readonly PILL_RADIUS: number = 999;
+  static readonly SHEET_RADIUS: number = 28;
 
-  // Risograph 机械印版动效
-  static readonly RISO_DURATION_MS: number = 100;
-  static readonly RISO_OFFSET_X: number = 4;
-  static readonly RISO_OFFSET_Y: number = 4;
-
-  // LiquidGlass 悬浮交互动效
-  static readonly GLASS_CAPSULE_RADIUS: number = 999;
-  static readonly GLASS_SHEET_RADIUS: number = 26;
   static readonly GLASS_PRESS_MS: number = 110;
   static readonly GLASS_SPRING_MS: number = 420;
+  static readonly CTA_TRANSITION_MS: number = 280;
 }
 
 /**
- * 构建鸿蒙原生 API 26 沉静光感液态玻璃材质（ImmersiveMaterial）
- * 在不支持沉浸材质的设备上安全返回 undefined，由降级 backgroundEffect 接管
+ * 构建鸿蒙 API 26 原生沉静光感液态玻璃材质（ImmersiveMaterial）
  */
 export function buildHarmonyLiquidGlass(
   style: uiMaterial.ImmersiveStyle,
@@ -95,7 +84,7 @@ export function buildHarmonyLiquidGlass(
       });
     }
   } catch (_err) {
-    // 模拟器或低算力设备降级到 backgroundEffect 磨砂玻璃
+    // 模拟器或不支持沉浸材质的设备自动使用多层光学 backgroundEffect 渲染
   }
   return undefined;
 }

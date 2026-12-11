@@ -14,6 +14,11 @@ import {
   GlassDockAction,
   LiquidGlassPillButton
 } from '../components/LiquidGlassDock';
+import {
+  LiquidSlidingChipBar,
+  LiquidSlidingSegment,
+  SpringPillButton
+} from '../components/SpringControls';
 import { ChessEngine } from '../engine/ChessEngine';
 import {
   AI_DIFFICULTY_PRESETS,
@@ -95,6 +100,11 @@ struct Index {
   @State private pendingPromotionMoves: ChessMove[] = [];
   @State private showSettingsSheet: boolean = false;
   @State private showResultSheet: boolean = false;
+  @State private backBtnPressed: boolean = false;
+
+  private readonly difficultyLabels: string[] = AI_DIFFICULTY_PRESETS.map((p: AiDifficultyPreset) => p.label);
+  private readonly sideLabels: string[] = ['执白', '执黑'];
+  private readonly modeLabels: string[] = ['人机 Stockfish', '同机双人 2P'];
 
   // 响应式棋盘尺寸
   @State private boardSizeVp: number = 344;
@@ -176,7 +186,7 @@ struct Index {
     }, 40);
   }
 
-  private startMatch(mode: GameMode): void {
+  private startMatch(mode: GameMode, keepSettingsOpen: boolean = false): void {
     this.searchToken++;
     stockfishService.stopSearch();
     stockfishService.startNewGame();
@@ -187,7 +197,9 @@ struct Index {
     this.legalTargets = [];
     this.hintMove = undefined;
     this.pendingPromotionMoves = [];
-    this.showSettingsSheet = false;
+    if (!keepSettingsOpen) {
+      this.showSettingsSheet = false;
+    }
     this.showResultSheet = false;
     this.isAiThinking = false;
     this.isHintLoading = false;
@@ -612,64 +624,30 @@ struct Index {
 
               Blank()
 
-              // 执白 / 执黑轻量胶囊切换
-              Row({ space: 4 }) {
-                Text('执白')
-                  .fontSize(11.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.humanColor === 'w' ? AtelierPalette.FILM_BLACK : AtelierPalette.SILVER)
-                  .backgroundColor(this.humanColor === 'w' ? AtelierPalette.WARM_WHITE : Color.Transparent)
-                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                  .borderRadius(AtelierMetrics.PILL_RADIUS)
-                  .onClick(() => {
-                    this.humanColor = 'w';
-                  })
+              // 执白 / 执黑丝滑滑动分段器
+              LiquidSlidingSegment({
+                options: this.sideLabels,
+                selectedIndex: this.humanColor === 'w' ? 0 : 1,
+                trackHeight: 30,
+                compact: true,
+                activeFill: AtelierPalette.WARM_WHITE,
+                activeTextColor: AtelierPalette.FILM_BLACK,
+                onSelect: (idx: number) => {
+                  this.humanColor = idx === 0 ? 'w' : 'b';
+                }
+              })
+            }
+            .width('100%')
 
-                Text('执黑')
-                  .fontSize(11.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.humanColor === 'b' ? AtelierPalette.FILM_BLACK : AtelierPalette.SILVER)
-                  .backgroundColor(this.humanColor === 'b' ? AtelierPalette.WARM_WHITE : Color.Transparent)
-                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                  .borderRadius(AtelierMetrics.PILL_RADIUS)
-                  .onClick(() => {
-                    this.humanColor = 'b';
-                  })
+            // 5 档棋力暖金液态玻璃滑动光环条
+            LiquidSlidingChipBar({
+              labels: this.difficultyLabels,
+              selectedIndex: this.selectedDifficultyIdx,
+              barHeight: 36,
+              onSelect: (idx: number) => {
+                this.selectedDifficultyIdx = idx;
               }
-              .padding(3)
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .backgroundColor('rgba(255, 255, 255, 0.08)')
-            }
-            .width('100%')
-
-            // 5 档棋力悬浮轻量药丸条
-            Row({ space: 4 }) {
-              ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
-                Text(preset.label)
-                  .fontSize(12)
-                  .fontWeight(this.selectedDifficultyIdx === index ? FontWeight.Bold : FontWeight.Regular)
-                  .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.WARM_GOLD : AtelierPalette.SILVER)
-                  .textAlign(TextAlign.Center)
-                  .layoutWeight(1)
-                  .height(34)
-                  .borderRadius(AtelierMetrics.PILL_RADIUS)
-                  .backgroundColor(
-                    this.selectedDifficultyIdx === index
-                      ? 'rgba(228, 192, 99, 0.16)'
-                      : 'rgba(255, 255, 255, 0.03)'
-                  )
-                  .border({
-                    width: this.selectedDifficultyIdx === index ? 0.9 : 0,
-                    color: this.selectedDifficultyIdx === index
-                      ? 'rgba(228, 192, 99, 0.50)'
-                      : Color.Transparent
-                  })
-                  .onClick(() => {
-                    this.selectedDifficultyIdx = index;
-                  })
-              }, (preset: AiDifficultyPreset) => preset.id)
-            }
-            .width('100%')
+            })
           }
           .width('100%')
           .padding({ left: 18, right: 18, top: 14, bottom: 14 })
@@ -763,7 +741,7 @@ struct Index {
     Column() {
       // 1. 顶部极简悬浮玻璃导航行（零粗边框，清爽透气）
       Row() {
-        // 圆形液态玻璃返回键
+        // 圆形液态玻璃返回键（弹簧按压手感）
         Stack({ alignContent: Alignment.Center }) {
           Text('←')
             .fontSize(18)
@@ -777,7 +755,7 @@ struct Index {
           radius: 26,
           saturation: 1.6,
           brightness: 1.12,
-          color: 'rgba(255, 255, 255, 0.08)'
+          color: this.backBtnPressed ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.08)'
         })
         .border({
           width: { top: 1.1, bottom: 0.7, left: 0.7, right: 0.7 },
@@ -786,6 +764,18 @@ struct Index {
             bottom: 'rgba(255, 255, 255, 0.14)',
             left: 'rgba(255, 255, 255, 0.16)',
             right: 'rgba(255, 255, 255, 0.16)'
+          }
+        })
+        .scale({ x: this.backBtnPressed ? 0.90 : 1.0, y: this.backBtnPressed ? 0.90 : 1.0 })
+        .animation({
+          duration: this.backBtnPressed ? 90 : 360,
+          curve: this.backBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.backBtnPressed = true;
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.backBtnPressed = false;
           }
         })
         .onClick(() => {
@@ -1148,6 +1138,7 @@ struct Index {
         .width('100%')
         .height('100%')
         .backgroundColor('rgba(5, 6, 10, 0.52)')
+        .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
         .onClick(() => {
           this.showSettingsSheet = false;
         })
@@ -1176,55 +1167,36 @@ struct Index {
 
             Blank()
 
-            Text('完成')
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(AtelierPalette.WARM_GOLD)
-              .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .backgroundColor('rgba(228, 192, 99, 0.14)')
-              .onClick(() => {
-                this.showSettingsSheet = false;
+            Row() {
+              SpringPillButton({
+                label: '完成',
+                styleVariant: 'subtle',
+                btnHeight: 34,
+                fontSizeVp: 13,
+                onAction: () => {
+                  this.showSettingsSheet = false;
+                }
               })
+            }
+            .width(68)
           }
           .width('100%')
 
-          // 模式切换胶囊
-          Row({ space: 6 }) {
-            Text('人机 Stockfish')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.gameMode === 'ai' ? AtelierPalette.FILM_BLACK : AtelierPalette.WARM_WHITE)
-              .backgroundColor(this.gameMode === 'ai' ? AtelierPalette.WARM_GOLD : 'rgba(255, 255, 255, 0.06)')
-              .textAlign(TextAlign.Center)
-              .layoutWeight(1)
-              .height(42)
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .onClick(() => {
-                if (this.gameMode !== 'ai') {
-                  this.startMatch('ai');
-                }
-              })
-
-            Text('同机双人 2P')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.gameMode === 'local' ? AtelierPalette.FILM_BLACK : AtelierPalette.WARM_WHITE)
-              .backgroundColor(this.gameMode === 'local' ? AtelierPalette.WARM_GOLD : 'rgba(255, 255, 255, 0.06)')
-              .textAlign(TextAlign.Center)
-              .layoutWeight(1)
-              .height(42)
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .onClick(() => {
-                if (this.gameMode !== 'local') {
-                  this.startMatch('local');
-                }
-              })
-          }
-          .width('100%')
-          .padding(4)
-          .borderRadius(AtelierMetrics.PILL_RADIUS)
-          .backgroundColor('rgba(255, 255, 255, 0.05)')
+          // 丝滑滑动模式切换分段器（暖金胶囊弹性滑移，不生硬闪切，也不突兀关弹窗）
+          LiquidSlidingSegment({
+            options: this.modeLabels,
+            selectedIndex: this.gameMode === 'ai' ? 0 : 1,
+            trackHeight: 46,
+            compact: false,
+            activeFill: AtelierPalette.WARM_GOLD,
+            activeTextColor: AtelierPalette.FILM_BLACK,
+            onSelect: (idx: number) => {
+              const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
+              if (targetMode !== this.gameMode) {
+                this.startMatch(targetMode, true);
+              }
+            }
+          })
 
           if (this.gameMode === 'ai') {
             Column({ space: 8 }) {
@@ -1235,78 +1207,65 @@ struct Index {
                 .letterSpacing(1.2)
                 .width('100%')
 
-              Row({ space: 4 }) {
-                ForEach(AI_DIFFICULTY_PRESETS, (preset: AiDifficultyPreset, index: number) => {
-                  Text(preset.label)
-                    .fontSize(12)
-                    .fontWeight(this.selectedDifficultyIdx === index ? FontWeight.Bold : FontWeight.Regular)
-                    .fontColor(this.selectedDifficultyIdx === index ? AtelierPalette.WARM_GOLD : AtelierPalette.SILVER)
-                    .textAlign(TextAlign.Center)
-                    .layoutWeight(1)
-                    .height(36)
-                    .borderRadius(AtelierMetrics.PILL_RADIUS)
-                    .backgroundColor(
-                      this.selectedDifficultyIdx === index
-                        ? 'rgba(228, 192, 99, 0.16)'
-                        : 'rgba(255, 255, 255, 0.05)'
-                    )
-                    .border({
-                      width: this.selectedDifficultyIdx === index ? 0.9 : 0,
-                      color: this.selectedDifficultyIdx === index ? 'rgba(228, 192, 99, 0.5)' : Color.Transparent
-                    })
-                    .onClick(() => {
-                      this.selectedDifficultyIdx = index;
-                    })
-                }, (preset: AiDifficultyPreset) => preset.id)
-              }
-              .width('100%')
+              LiquidSlidingChipBar({
+                labels: this.difficultyLabels,
+                selectedIndex: this.selectedDifficultyIdx,
+                barHeight: 38,
+                onSelect: (idx: number) => {
+                  this.selectedDifficultyIdx = idx;
+                }
+              })
             }
+            .transition(
+              TransitionEffect.OPACITY
+                .combine(TransitionEffect.translate({ y: -6 }))
+                .animation({ duration: 220, curve: Curve.EaseOut })
+            )
           }
 
           Row({ space: 10 }) {
-            Button(this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°')
-              .type(ButtonType.Capsule)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(AtelierPalette.WARM_WHITE)
-              .backgroundColor('rgba(255, 255, 255, 0.10)')
-              .border({ width: 0.8, color: 'rgba(255, 255, 255, 0.24)' })
-              .height(44)
-              .layoutWeight(1)
-              .onClick(() => {
-                this.boardFlipped = !this.boardFlipped;
-                this.boardVersion++;
-                this.showSettingsSheet = false;
-              })
-
-            if (this.gameMode === 'local') {
-              Button(this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面')
-                .type(ButtonType.Capsule)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.FILM_BLACK)
-                .backgroundColor(AtelierPalette.WARM_GOLD)
-                .height(44)
-                .layoutWeight(1)
-                .onClick(() => {
-                  this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+            Row() {
+              SpringPillButton({
+                label: this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°',
+                styleVariant: 'glass',
+                btnHeight: 46,
+                fontSizeVp: 13,
+                onAction: () => {
+                  this.boardFlipped = !this.boardFlipped;
                   this.boardVersion++;
                   this.showSettingsSheet = false;
-                })
-            } else {
-              Button(this.humanColor === 'w' ? '换执黑重开' : '换执白重开')
-                .type(ButtonType.Capsule)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.FILM_BLACK)
-                .backgroundColor(AtelierPalette.WARM_GOLD)
-                .height(44)
-                .layoutWeight(1)
-                .onClick(() => {
-                  this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
-                  this.startMatch('ai');
-                })
+                }
+              })
             }
+            .layoutWeight(1)
+
+            Row() {
+              if (this.gameMode === 'local') {
+                SpringPillButton({
+                  label: this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面',
+                  styleVariant: 'gold',
+                  btnHeight: 46,
+                  fontSizeVp: 13,
+                  onAction: () => {
+                    this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                    this.boardVersion++;
+                    this.showSettingsSheet = false;
+                  }
+                })
+              } else {
+                SpringPillButton({
+                  label: this.humanColor === 'w' ? '换执黑重开' : '换执白重开',
+                  styleVariant: 'gold',
+                  btnHeight: 46,
+                  fontSizeVp: 13,
+                  onAction: () => {
+                    this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
+                    this.startMatch('ai');
+                  }
+                })
+              }
+            }
+            .layoutWeight(1)
           }
           .width('100%')
         }
@@ -1338,6 +1297,7 @@ struct Index {
           }
         })
         .shadow({ radius: 46, color: 'rgba(0, 0, 0, 0.65)', offsetX: 0, offsetY: -8 })
+        .animation({ curve: curves.springMotion(0.36, 0.84) })
 
         Row()
           .width('56%')
@@ -1406,18 +1366,15 @@ struct Index {
             }
           })
 
-          Button('返回首页')
-            .type(ButtonType.Capsule)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_WHITE)
-            .backgroundColor('rgba(255, 255, 255, 0.10)')
-            .border({ width: 0.9, color: 'rgba(255, 255, 255, 0.25)' })
-            .width('100%')
-            .height(48)
-            .onClick(() => {
+          SpringPillButton({
+            label: '返回首页',
+            styleVariant: 'glass',
+            btnHeight: 48,
+            fontSizeVp: 14,
+            onAction: () => {
               this.returnHome();
-            })
+            }
+          })
         }
         .width('100%')
         .padding(26)

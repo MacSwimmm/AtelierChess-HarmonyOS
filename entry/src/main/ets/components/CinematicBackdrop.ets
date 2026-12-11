@@ -1,9 +1,9 @@
 /**
- * 电影级暗场大气光影背景层（Cinematic Light Stage）
+ * 清新冰川蓝白光影氛围背景层（Glacial Sky Light Stage）
  * 作用：
- * 1. 为 Film Black (#05060a) 营造深邃克制的银幕氛围，避免死黑单调
- * 2. 在悬浮液态玻璃胶囊与卡片正下方提供柔和的暖金/银蓝光学焦散光带与透视细线，
- *    使液态玻璃的背景模糊、边缘亮边折射与通透感极其鲜明清晰。
+ * 1. 以清澈瓷白雾蓝渐变打底，保持空间轻盈、通透、洁净
+ * 2. 在悬浮液态玻璃胶囊与卡片正下方绘制柔和流动的蔚蓝/冰青光学色带与极细空间透视线，
+ *    使浅色晶透液态玻璃产生极其清澈、明亮的水晶折射层次。
  */
 @Component
 export struct CinematicBackdrop {
@@ -33,38 +33,48 @@ export struct CinematicBackdrop {
     }
     const ctx = this.ctx;
 
-    // 1. 电影影黑基底
-    ctx.fillStyle = '#05060A';
+    // 1. 清爽晨雾蓝白纵向基底渐变
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0.0, '#E8F2FC');
+    baseGrad.addColorStop(0.45, '#F6FAFF');
+    baseGrad.addColorStop(1.0, '#DDEBF9');
+    ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, w, h);
 
     if (this.variant === 'home') {
-      // 首页：银幕聚光灯（右上方暖金主光 + 中下银蓝冷光 + 底部液态玻璃折射暖金光弧）
-      this.drawRadialGlow(ctx, w * 0.82, h * 0.22, w * 0.78, 'rgba(228, 192, 99, 0.24)', 'rgba(228, 192, 99, 0.0)');
-      this.drawRadialGlow(ctx, w * 0.16, h * 0.46, w * 0.70, 'rgba(92, 134, 196, 0.20)', 'rgba(92, 134, 196, 0.0)');
-      this.drawRadialGlow(ctx, w * 0.52, h * 0.86, w * 0.72, 'rgba(228, 192, 99, 0.18)', 'rgba(228, 192, 99, 0.0)');
+      // 首页：右上晴空蔚蓝光晕 + 中左冰川清透光晕 + 底部玻璃折射柔光
+      this.drawRadialGlow(ctx, w * 0.84, h * 0.20, w * 0.76, 'rgba(56, 145, 245, 0.26)', 'rgba(56, 145, 245, 0.0)');
+      this.drawRadialGlow(ctx, w * 0.14, h * 0.44, w * 0.68, 'rgba(72, 198, 224, 0.18)', 'rgba(72, 198, 224, 0.0)');
+      this.drawRadialGlow(ctx, w * 0.50, h * 0.84, w * 0.72, 'rgba(30, 110, 235, 0.20)', 'rgba(30, 110, 235, 0.0)');
 
-      // 首页远景细透视网格线（赋予空间纵深与玻璃折射参照）
-      this.drawPerspectiveGrid(ctx, w, h, h * 0.56, 0.09);
+      // 首页远景极细冰蓝透视网格线（赋予空间通透景深与玻璃折射参照）
+      this.drawPerspectiveGrid(ctx, w, h, h * 0.56, 0.13);
 
-      // 首页大型电影级骑士剪影线稿（极克制低透明度，如预告片第一镜）
+      // 首页大型冰雕骑士线稿剪影
       this.drawHeroKnightWatermark(ctx, w * 0.74, h * 0.34, Math.min(w, h) * 0.46);
 
-      // 底部电影可读性渐变遮罩（Scrim: rgba(5,6,10,0.78) -> transparent）
-      const scrim = ctx.createLinearGradient(0, h, 0, h * 0.44);
-      scrim.addColorStop(0.0, 'rgba(5, 6, 10, 0.72)');
-      scrim.addColorStop(0.55, 'rgba(5, 6, 10, 0.25)');
-      scrim.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
-      ctx.fillStyle = scrim;
-      ctx.fillRect(0, h * 0.44, w, h * 0.56);
-    } else {
-      // 对弈舞台：克制暗场 + 顶部微银光 + 底部专为悬浮液态玻璃胶囊打造的暖金/银蓝光学折射光带
-      this.drawRadialGlow(ctx, w * 0.5, h * 0.04, w * 0.62, 'rgba(228, 192, 99, 0.14)', 'rgba(228, 192, 99, 0.0)');
-      this.drawRadialGlow(ctx, w * 0.24, h * 0.90, w * 0.52, 'rgba(228, 192, 99, 0.34)', 'rgba(228, 192, 99, 0.0)');
-      this.drawRadialGlow(ctx, w * 0.78, h * 0.90, w * 0.52, 'rgba(116, 168, 230, 0.32)', 'rgba(116, 168, 230, 0.0)');
-
-      // 底部液态玻璃胶囊背后的光学细线与暖金/银蓝流动光弧（透过清透玻璃产生鲜明弯曲折射感）
+      // 底部液态玻璃背后的蔚蓝流光弧（穿过玻璃卡片营造晶透感）
       ctx.save();
-      ctx.strokeStyle = 'rgba(243, 239, 232, 0.12)';
+      const homeArc = ctx.createLinearGradient(0, h * 0.74, w, h * 0.74);
+      homeArc.addColorStop(0.0, 'rgba(56, 145, 245, 0.04)');
+      homeArc.addColorStop(0.35, 'rgba(30, 110, 235, 0.30)');
+      homeArc.addColorStop(0.70, 'rgba(64, 192, 224, 0.28)');
+      homeArc.addColorStop(1.0, 'rgba(64, 192, 224, 0.04)');
+      ctx.strokeStyle = homeArc;
+      ctx.lineWidth = 26;
+      ctx.beginPath();
+      ctx.moveTo(-20, h * 0.76);
+      ctx.bezierCurveTo(w * 0.32, h * 0.68, w * 0.68, h * 0.82, w + 20, h * 0.72);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // 对弈舞台：上部极致洁净留白 + 底部专为悬浮晶透液态玻璃胶囊打造的蔚蓝/冰青光学折射光带
+      this.drawRadialGlow(ctx, w * 0.50, h * 0.04, w * 0.60, 'rgba(56, 145, 245, 0.16)', 'rgba(56, 145, 245, 0.0)');
+      this.drawRadialGlow(ctx, w * 0.24, h * 0.90, w * 0.52, 'rgba(30, 110, 235, 0.30)', 'rgba(30, 110, 235, 0.0)');
+      this.drawRadialGlow(ctx, w * 0.78, h * 0.90, w * 0.52, 'rgba(52, 186, 218, 0.28)', 'rgba(52, 186, 218, 0.0)');
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(30, 110, 235, 0.10)';
       ctx.lineWidth = 1;
       const bandTop = h * 0.82;
       for (let i = 0; i < 6; i++) {
@@ -74,14 +84,15 @@ export struct CinematicBackdrop {
         ctx.lineTo(w, y);
         ctx.stroke();
       }
+      // 柔和流动的蔚蓝 → 天青光学带横穿底部玻璃胶囊正后方
       const arcGrad = ctx.createLinearGradient(0, h * 0.90, w, h * 0.90);
-      arcGrad.addColorStop(0.0, 'rgba(228, 192, 99, 0.05)');
-      arcGrad.addColorStop(0.28, 'rgba(228, 192, 99, 0.62)');
-      arcGrad.addColorStop(0.55, 'rgba(243, 239, 232, 0.42)');
-      arcGrad.addColorStop(0.76, 'rgba(136, 188, 248, 0.58)');
-      arcGrad.addColorStop(1.0, 'rgba(136, 188, 248, 0.05)');
+      arcGrad.addColorStop(0.0, 'rgba(30, 110, 235, 0.06)');
+      arcGrad.addColorStop(0.28, 'rgba(30, 110, 235, 0.56)');
+      arcGrad.addColorStop(0.54, 'rgba(92, 174, 248, 0.48)');
+      arcGrad.addColorStop(0.76, 'rgba(52, 192, 220, 0.54)');
+      arcGrad.addColorStop(1.0, 'rgba(52, 192, 220, 0.06)');
       ctx.strokeStyle = arcGrad;
-      ctx.lineWidth = 22;
+      ctx.lineWidth = 24;
       ctx.beginPath();
       ctx.moveTo(-20, h * 0.93);
       ctx.bezierCurveTo(w * 0.30, h * 0.85, w * 0.68, h * 0.96, w + 20, h * 0.88);
@@ -115,10 +126,9 @@ export struct CinematicBackdrop {
     alpha: number
   ): void {
     ctx.save();
-    ctx.strokeStyle = `rgba(243, 239, 232, ${alpha})`;
+    ctx.strokeStyle = `rgba(30, 110, 235, ${alpha})`;
     ctx.lineWidth = 0.8;
 
-    // 透视辐射纵线
     const vx = w * 0.5;
     for (let i = -5; i <= 5; i++) {
       ctx.beginPath();
@@ -127,7 +137,6 @@ export struct CinematicBackdrop {
       ctx.stroke();
     }
 
-    // 指数递增横线模拟棋盘景深
     for (let j = 0; j <= 7; j++) {
       const t = Math.pow(j / 7, 1.85);
       const y = horizonY + t * (h - horizonY);
@@ -150,20 +159,20 @@ export struct CinematicBackdrop {
     ctx.translate(cx, cy);
     ctx.scale(s, s);
 
-    // 柔和暗金外光环
-    ctx.strokeStyle = 'rgba(228, 192, 99, 0.22)';
+    // 清透冰蓝外光环
+    ctx.strokeStyle = 'rgba(30, 110, 235, 0.20)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(0, 0, 56, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(243, 239, 232, 0.12)';
+    ctx.strokeStyle = 'rgba(30, 110, 235, 0.10)';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.arc(0, 0, 72, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 骑士雕塑轮廓
+    // 冰雕骑士剪影
     ctx.beginPath();
     ctx.moveTo(-26, 37);
     ctx.lineTo(26, 37);
@@ -182,13 +191,13 @@ export struct CinematicBackdrop {
     ctx.closePath();
 
     const fillGrad = ctx.createLinearGradient(-28, -36, 28, 37);
-    fillGrad.addColorStop(0, 'rgba(228, 192, 99, 0.22)');
-    fillGrad.addColorStop(0.55, 'rgba(243, 239, 232, 0.08)');
-    fillGrad.addColorStop(1, 'rgba(20, 24, 33, 0.02)');
+    fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+    fillGrad.addColorStop(0.55, 'rgba(130, 184, 248, 0.22)');
+    fillGrad.addColorStop(1, 'rgba(30, 110, 235, 0.06)');
     ctx.fillStyle = fillGrad;
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(228, 192, 99, 0.55)';
+    ctx.strokeStyle = 'rgba(30, 110, 235, 0.42)';
     ctx.lineWidth = 1.8;
     ctx.stroke();
 

@@ -559,7 +559,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AtelierPalette.FILM_BLACK)
+    .backgroundColor(AtelierPalette.CANVAS_BG)
     .onAreaChange((_oldVal: Area, newVal: Area) => {
       const w = Number(newVal.width);
       const h = Number(newVal.height);
@@ -585,21 +585,21 @@ struct Index {
       Column({ space: 12 }) {
         Text('SCENE 01')
           .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(AtelierPalette.WARM_GOLD)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AtelierPalette.AZURE)
           .letterSpacing(2.6)
 
         Text('Atelier\nChess')
           .fontSize(50)
           .fontWeight(FontWeight.Medium)
-          .fontColor(AtelierPalette.WARM_WHITE)
+          .fontColor(AtelierPalette.INK_PRIMARY)
           .lineHeight(52)
           .letterSpacing(-1.2)
 
         Text('纯粹对弈')
           .fontSize(14)
           .fontWeight(FontWeight.Regular)
-          .fontColor(AtelierPalette.SILVER)
+          .fontColor(AtelierPalette.INK_MUTED)
           .letterSpacing(2.0)
           .margin({ top: 4 })
       }
@@ -618,8 +618,8 @@ struct Index {
             Row() {
               Text('STOCKFISH 11')
                 .fontSize(10.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.WARM_GOLD)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AtelierPalette.AZURE)
                 .letterSpacing(2.0)
 
               Blank()
@@ -630,8 +630,8 @@ struct Index {
                 selectedIndex: this.humanColor === 'w' ? 0 : 1,
                 trackHeight: 30,
                 compact: true,
-                activeFill: AtelierPalette.WARM_WHITE,
-                activeTextColor: AtelierPalette.FILM_BLACK,
+                activeFill: AtelierPalette.SURFACE_PURE,
+                activeTextColor: AtelierPalette.AZURE_DEEP,
                 onSelect: (idx: number) => {
                   this.humanColor = idx === 0 ? 'w' : 'b';
                 }
@@ -654,39 +654,39 @@ struct Index {
           .borderRadius(22)
           .backgroundEffect({
             radius: 30,
-            saturation: 2.0,
-            brightness: 1.12,
-            color: 'rgba(255, 255, 255, 0.04)'
+            saturation: 1.9,
+            brightness: 1.06,
+            color: 'rgba(255, 255, 255, 0.44)'
           })
           .systemMaterial(this.cardGlassMaterial)
           .linearGradient({
             angle: 180,
             colors: [
-              ['rgba(255, 255, 255, 0.13)', 0.0],
-              ['rgba(255, 255, 255, 0.02)', 0.44],
-              ['rgba(228, 192, 99, 0.04)', 1.0]
+              ['rgba(255, 255, 255, 0.58)', 0.0],
+              ['rgba(255, 255, 255, 0.16)', 0.44],
+              ['rgba(216, 236, 255, 0.24)', 1.0]
             ]
           })
           .border({
-            width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
+            width: { top: 1.3, bottom: 0.9, left: 0.9, right: 0.9 },
             color: {
               top: AtelierPalette.GLASS_GLINT_TOP,
-              bottom: AtelierPalette.GLASS_GLINT_GOLD,
+              bottom: AtelierPalette.GLASS_GLINT_BLUE,
               left: AtelierPalette.GLASS_GLINT_SIDE,
               right: AtelierPalette.GLASS_GLINT_SIDE
             }
           })
-          .shadow({ radius: 30, color: 'rgba(0, 0, 0, 0.45)', offsetX: 0, offsetY: 12 })
+          .shadow({ radius: 28, color: AtelierPalette.GLASS_SHADOW, offsetX: 0, offsetY: 12 })
 
           // 顶部曲面亮边高光
           Row()
             .width('56%')
-            .height(1)
+            .height(1.1)
             .linearGradient({
               angle: 90,
               colors: [
                 ['rgba(255, 255, 255, 0.0)', 0.0],
-                ['rgba(255, 255, 255, 0.78)', 0.5],
+                ['rgba(255, 255, 255, 0.98)', 0.5],
                 ['rgba(255, 255, 255, 0.0)', 1.0]
               ]
             })
@@ -716,11 +716,11 @@ struct Index {
           }
         })
 
-        // 极轻电影字幕注脚
+        // 极轻注脚
         Text('FIDE FULL RULES  ·  NATIVE C++ NAPI')
           .fontSize(10)
           .fontWeight(FontWeight.Medium)
-          .fontColor(AtelierPalette.SILVER_DIM)
+          .fontColor(AtelierPalette.INK_SUBTLE)
           .letterSpacing(1.8)
           .width('100%')
           .textAlign(TextAlign.Center)
@@ -746,26 +746,27 @@ struct Index {
           Text('←')
             .fontSize(18)
             .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_WHITE)
+            .fontColor(AtelierPalette.INK_PRIMARY)
         }
         .width(40)
         .height(40)
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
           radius: 26,
-          saturation: 1.6,
-          brightness: 1.12,
-          color: this.backBtnPressed ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.08)'
+          saturation: 1.7,
+          brightness: 1.05,
+          color: this.backBtnPressed ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.56)'
         })
         .border({
-          width: { top: 1.1, bottom: 0.7, left: 0.7, right: 0.7 },
+          width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
           color: {
-            top: 'rgba(255, 255, 255, 0.52)',
-            bottom: 'rgba(255, 255, 255, 0.14)',
-            left: 'rgba(255, 255, 255, 0.16)',
-            right: 'rgba(255, 255, 255, 0.16)'
+            top: 'rgba(255, 255, 255, 0.96)',
+            bottom: 'rgba(30, 110, 235, 0.22)',
+            left: 'rgba(255, 255, 255, 0.78)',
+            right: 'rgba(255, 255, 255, 0.78)'
           }
         })
+        .shadow({ radius: 14, color: 'rgba(15, 52, 108, 0.10)', offsetX: 0, offsetY: 4 })
         .scale({ x: this.backBtnPressed ? 0.90 : 1.0, y: this.backBtnPressed ? 0.90 : 1.0 })
         .animation({
           duration: this.backBtnPressed ? 90 : 360,
@@ -790,8 +791,8 @@ struct Index {
               : (this.tabletopOrientation === 'face_to_face' ? 'TABLETOP · 面对面 180°' : 'TABLETOP · 经典同向')
           )
             .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.AZURE)
             .letterSpacing(1.6)
 
           Text(this.getStatusSubtitle())
@@ -800,7 +801,7 @@ struct Index {
             .fontColor(
               (this.gameStatus === 'check' || this.gameStatus === 'checkmate')
                 ? AtelierPalette.CHECK_STAMP
-                : AtelierPalette.WARM_WHITE
+                : AtelierPalette.INK_PRIMARY
             )
         }
         .layoutWeight(1)
@@ -811,26 +812,27 @@ struct Index {
           Text(this.gameMode === 'ai' ? this.evalLabel : `#${this.moveNumber}`)
             .fontSize(12.5)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontColor(AtelierPalette.AZURE_DEEP)
         }
         .height(34)
         .padding({ left: 12, right: 12 })
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
           radius: 26,
-          saturation: 1.6,
-          brightness: 1.12,
-          color: 'rgba(255, 255, 255, 0.08)'
+          saturation: 1.7,
+          brightness: 1.05,
+          color: 'rgba(255, 255, 255, 0.56)'
         })
         .border({
-          width: { top: 1.0, bottom: 0.7, left: 0.7, right: 0.7 },
+          width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
           color: {
-            top: 'rgba(255, 255, 255, 0.45)',
-            bottom: 'rgba(228, 192, 99, 0.28)',
-            left: 'rgba(255, 255, 255, 0.14)',
-            right: 'rgba(255, 255, 255, 0.14)'
+            top: 'rgba(255, 255, 255, 0.96)',
+            bottom: 'rgba(30, 110, 235, 0.24)',
+            left: 'rgba(255, 255, 255, 0.76)',
+            right: 'rgba(255, 255, 255, 0.76)'
           }
         })
+        .shadow({ radius: 14, color: 'rgba(15, 52, 108, 0.10)', offsetX: 0, offsetY: 4 })
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 10 })
@@ -838,20 +840,20 @@ struct Index {
       // 2. 上方棋手信息条（同机面对面模式整体旋转 180°）
       this.PlayerQuietRow(true)
 
-      // 3. 人机模式专属：极细 2vp 暖金胜势光丝（零臃肿感）
+      // 3. 人机模式专属：极细 2.5vp 蔚蓝胜势光丝
       if (this.gameMode === 'ai') {
         Row() {
           Row()
             .width(`${Math.round(this.evalWhiteRatio * 100)}%`)
             .height('100%')
-            .backgroundColor(AtelierPalette.WARM_GOLD)
+            .backgroundColor(AtelierPalette.AZURE)
             .borderRadius(2)
             .animation({ duration: 280, curve: Curve.EaseOut })
         }
         .width(this.boardSizeVp)
         .height(2.5)
         .borderRadius(2)
-        .backgroundColor('rgba(154, 166, 184, 0.22)')
+        .backgroundColor('rgba(15, 36, 61, 0.12)')
         .margin({ top: 4, bottom: 8 })
       } else {
         Row().height(8)
@@ -876,12 +878,12 @@ struct Index {
         }
       })
 
-      // 5. 轻透横向 SAN 记谱流（无厚重边框）
+      // 5. 轻透横向 SAN 记谱流
       Row() {
         if (this.moveHistory.length === 0) {
           Text('轻触棋子开始对弈')
             .fontSize(11.5)
-            .fontColor(AtelierPalette.SILVER_DIM)
+            .fontColor(AtelierPalette.INK_SUBTLE)
             .letterSpacing(1.2)
             .width('100%')
             .textAlign(TextAlign.Center)
@@ -893,19 +895,19 @@ struct Index {
                   if (rec.color === 'w') {
                     Text(`${rec.moveNumber}.`)
                       .fontSize(11)
-                      .fontColor(AtelierPalette.SILVER_DIM)
+                      .fontColor(AtelierPalette.INK_SUBTLE)
                   }
                   Text(rec.san)
                     .fontSize(12)
                     .fontWeight(idx === this.moveHistory.length - 1 ? FontWeight.Bold : FontWeight.Regular)
                     .fontColor(
                       idx === this.moveHistory.length - 1
-                        ? AtelierPalette.WARM_GOLD
-                        : AtelierPalette.WARM_WHITE
+                        ? AtelierPalette.AZURE_DEEP
+                        : AtelierPalette.INK_PRIMARY
                     )
                     .backgroundColor(
                       idx === this.moveHistory.length - 1
-                        ? 'rgba(228, 192, 99, 0.16)'
+                        ? 'rgba(30, 110, 235, 0.14)'
                         : Color.Transparent
                     )
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -958,24 +960,24 @@ struct Index {
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundColor(
           this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
-            ? AtelierPalette.WARM_GOLD
-            : 'rgba(154, 166, 184, 0.25)'
+            ? AtelierPalette.AZURE
+            : 'rgba(86, 114, 146, 0.24)'
         )
         .shadow(
           this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
-            ? { radius: 10, color: 'rgba(228, 192, 99, 0.75)', offsetX: 0, offsetY: 0 }
+            ? { radius: 10, color: 'rgba(30, 110, 235, 0.65)', offsetX: 0, offsetY: 0 }
             : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
         )
 
       Text(this.getPlayerDisplayName(this.getStripColor(isTopStrip)))
         .fontSize(13.5)
         .fontWeight(
-          this.currentTurn === this.getStripColor(isTopStrip) ? FontWeight.Medium : FontWeight.Regular
+          this.currentTurn === this.getStripColor(isTopStrip) ? FontWeight.Bold : FontWeight.Regular
         )
         .fontColor(
           this.currentTurn === this.getStripColor(isTopStrip)
-            ? AtelierPalette.WARM_WHITE
-            : AtelierPalette.SILVER
+            ? AtelierPalette.INK_PRIMARY
+            : AtelierPalette.INK_MUTED
         )
 
       // 吃子图标 + 子力领先徽标
@@ -986,7 +988,7 @@ struct Index {
             : this.formatCapturedGlyphs(this.materialSummary.blackCaptured, 'w')
         )
           .fontSize(12.5)
-          .fontColor(AtelierPalette.SILVER)
+          .fontColor(AtelierPalette.INK_MUTED)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
@@ -994,12 +996,12 @@ struct Index {
           Text(`+${this.materialSummary.whiteAdvantage}`)
             .fontSize(11)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontColor(AtelierPalette.AZURE_DEEP)
         } else if (this.getStripColor(isTopStrip) === 'b' && this.materialSummary.whiteAdvantage < 0) {
           Text(`+${Math.abs(this.materialSummary.whiteAdvantage)}`)
             .fontSize(11)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontColor(AtelierPalette.AZURE_DEEP)
         }
       }
       .layoutWeight(1)
@@ -1008,7 +1010,7 @@ struct Index {
         Text(`D${this.evalDepth}`)
           .fontSize(10.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor(AtelierPalette.SILVER_DIM)
+          .fontColor(AtelierPalette.INK_SUBTLE)
           .letterSpacing(0.8)
       }
     }
@@ -1022,7 +1024,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 暗场高通透液态玻璃弹层 1：兵升变选择器（面对面模式黑方自动 180° 倒置）
+  // 浅色晶透液态玻璃弹层 1：兵升变选择器（面对面模式黑方自动 180° 倒置）
   // =========================================================================
   @Builder
   PromotionGlassOverlay() {
@@ -1030,7 +1032,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(5, 6, 10, 0.54)')
+        .backgroundColor('rgba(15, 36, 61, 0.24)')
         .onClick(() => {
           this.pendingPromotionMoves = [];
         })
@@ -1039,8 +1041,8 @@ struct Index {
         Column({ space: 16 }) {
           Text('PROMOTION  ·  兵升变')
             .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.AZURE)
             .letterSpacing(2.2)
             .width('100%')
             .textAlign(TextAlign.Center)
@@ -1050,24 +1052,24 @@ struct Index {
               Column({ space: 4 }) {
                 Text(this.currentTurn === 'w' ? choice.glyphWhite : choice.glyphBlack)
                   .fontSize(30)
-                  .fontColor(AtelierPalette.WARM_WHITE)
+                  .fontColor(AtelierPalette.INK_PRIMARY)
                 Text(choice.zhLabel)
                   .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(AtelierPalette.WARM_GOLD)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(AtelierPalette.AZURE_DEEP)
               }
               .layoutWeight(1)
               .height(78)
               .justifyContent(FlexAlign.Center)
               .borderRadius(16)
-              .backgroundColor('rgba(255, 255, 255, 0.08)')
+              .backgroundColor('rgba(255, 255, 255, 0.72)')
               .border({
-                width: { top: 1, bottom: 0.7, left: 0.7, right: 0.7 },
+                width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
                 color: {
-                  top: 'rgba(255, 255, 255, 0.35)',
-                  bottom: 'rgba(228, 192, 99, 0.25)',
-                  left: 'rgba(255, 255, 255, 0.12)',
-                  right: 'rgba(255, 255, 255, 0.12)'
+                  top: 'rgba(255, 255, 255, 0.96)',
+                  bottom: 'rgba(30, 110, 235, 0.24)',
+                  left: 'rgba(255, 255, 255, 0.78)',
+                  right: 'rgba(255, 255, 255, 0.78)'
                 }
               })
               .onClick(() => {
@@ -1081,31 +1083,31 @@ struct Index {
         .padding(22)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 40,
+          radius: 36,
           saturation: 1.85,
-          brightness: 1.15,
+          brightness: 1.06,
           color: AtelierPalette.GLASS_SHEET_FILL
         })
         .systemMaterial(this.sheetGlassMaterial)
         .border({
-          width: { top: 1.3, bottom: 0.9, left: 0.8, right: 0.8 },
+          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
           color: {
             top: AtelierPalette.GLASS_GLINT_TOP,
-            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            bottom: AtelierPalette.GLASS_GLINT_BLUE,
             left: AtelierPalette.GLASS_GLINT_SIDE,
             right: AtelierPalette.GLASS_GLINT_SIDE
           }
         })
-        .shadow({ radius: 44, color: 'rgba(0, 0, 0, 0.65)', offsetX: 0, offsetY: 16 })
+        .shadow({ radius: 36, color: 'rgba(15, 52, 108, 0.18)', offsetX: 0, offsetY: 14 })
 
         Row()
           .width('52%')
-          .height(1.1)
+          .height(1.2)
           .linearGradient({
             angle: 90,
             colors: [
               ['rgba(255, 255, 255, 0.0)', 0.0],
-              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.98)', 0.5],
               ['rgba(255, 255, 255, 0.0)', 1.0]
             ]
           })
@@ -1129,7 +1131,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 暗场高通透液态玻璃弹层 2：局内快捷设定面板
+  // 浅色晶透液态玻璃弹层 2：局内快捷设定面板
   // =========================================================================
   @Builder
   SettingsGlassOverlay() {
@@ -1137,7 +1139,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(5, 6, 10, 0.52)')
+        .backgroundColor('rgba(15, 36, 61, 0.22)')
         .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
         .onClick(() => {
           this.showSettingsSheet = false;
@@ -1149,19 +1151,19 @@ struct Index {
             .width(38)
             .height(4)
             .borderRadius(2)
-            .backgroundColor('rgba(243, 239, 232, 0.28)')
+            .backgroundColor('rgba(86, 114, 146, 0.28)')
 
           Row() {
             Column({ space: 2 }) {
               Text('SETTINGS')
                 .fontSize(10)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.WARM_GOLD)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AtelierPalette.AZURE)
                 .letterSpacing(2.0)
               Text('对局设定')
                 .fontSize(18)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.WARM_WHITE)
+                .fontColor(AtelierPalette.INK_PRIMARY)
             }
             .alignItems(HorizontalAlign.Start)
 
@@ -1182,14 +1184,14 @@ struct Index {
           }
           .width('100%')
 
-          // 丝滑滑动模式切换分段器（暖金胶囊弹性滑移，不生硬闪切，也不突兀关弹窗）
+          // 丝滑滑动模式切换分段器
           LiquidSlidingSegment({
             options: this.modeLabels,
             selectedIndex: this.gameMode === 'ai' ? 0 : 1,
             trackHeight: 46,
             compact: false,
-            activeFill: AtelierPalette.WARM_GOLD,
-            activeTextColor: AtelierPalette.FILM_BLACK,
+            activeFill: AtelierPalette.AZURE,
+            activeTextColor: AtelierPalette.SURFACE_PURE,
             onSelect: (idx: number) => {
               const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
               if (targetMode !== this.gameMode) {
@@ -1203,7 +1205,7 @@ struct Index {
               Text(`STOCKFISH 棋力  ·  ${this.getCurrentPreset().eloTag}`)
                 .fontSize(10.5)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(AtelierPalette.SILVER)
+                .fontColor(AtelierPalette.INK_MUTED)
                 .letterSpacing(1.2)
                 .width('100%')
 
@@ -1243,7 +1245,7 @@ struct Index {
               if (this.gameMode === 'local') {
                 SpringPillButton({
                   label: this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面',
-                  styleVariant: 'gold',
+                  styleVariant: 'primary',
                   btnHeight: 46,
                   fontSizeVp: 13,
                   onAction: () => {
@@ -1255,7 +1257,7 @@ struct Index {
               } else {
                 SpringPillButton({
                   label: this.humanColor === 'w' ? '换执黑重开' : '换执白重开',
-                  styleVariant: 'gold',
+                  styleVariant: 'primary',
                   btnHeight: 46,
                   fontSizeVp: 13,
                   onAction: () => {
@@ -1273,40 +1275,40 @@ struct Index {
         .padding({ left: 22, right: 22, top: 14, bottom: 24 })
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 42,
+          radius: 38,
           saturation: 1.9,
-          brightness: 1.16,
+          brightness: 1.06,
           color: AtelierPalette.GLASS_SHEET_FILL
         })
         .systemMaterial(this.sheetGlassMaterial)
         .linearGradient({
           angle: 180,
           colors: [
-            ['rgba(255, 255, 255, 0.14)', 0.0],
-            ['rgba(255, 255, 255, 0.03)', 0.35],
-            ['rgba(20, 24, 33, 0.08)', 1.0]
+            ['rgba(255, 255, 255, 0.72)', 0.0],
+            ['rgba(244, 249, 255, 0.36)', 0.45],
+            ['rgba(220, 238, 255, 0.42)', 1.0]
           ]
         })
         .border({
-          width: { top: 1.3, bottom: 0.9, left: 0.85, right: 0.85 },
+          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
           color: {
             top: AtelierPalette.GLASS_GLINT_TOP,
-            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            bottom: AtelierPalette.GLASS_GLINT_BLUE,
             left: AtelierPalette.GLASS_GLINT_SIDE,
             right: AtelierPalette.GLASS_GLINT_SIDE
           }
         })
-        .shadow({ radius: 46, color: 'rgba(0, 0, 0, 0.65)', offsetX: 0, offsetY: -8 })
+        .shadow({ radius: 38, color: 'rgba(15, 52, 108, 0.18)', offsetX: 0, offsetY: -8 })
         .animation({ curve: curves.springMotion(0.36, 0.84) })
 
         Row()
           .width('56%')
-          .height(1.1)
+          .height(1.2)
           .linearGradient({
             angle: 90,
             colors: [
               ['rgba(255, 255, 255, 0.0)', 0.0],
-              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.98)', 0.5],
               ['rgba(255, 255, 255, 0.0)', 1.0]
             ]
           })
@@ -1326,7 +1328,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 暗场高通透液态玻璃弹层 3：终局电影字幕结算卡
+  // 浅色晶透液态玻璃弹层 3：终局结算卡
   // =========================================================================
   @Builder
   ResultGlassOverlay() {
@@ -1334,7 +1336,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(5, 6, 10, 0.58)')
+        .backgroundColor('rgba(15, 36, 61, 0.26)')
         .onClick(() => {
           this.showResultSheet = false;
         })
@@ -1343,19 +1345,19 @@ struct Index {
         Column({ space: 14 }) {
           Text('FINALE  ·  终局')
             .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_GOLD)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AtelierPalette.AZURE)
             .letterSpacing(2.4)
 
           Text(this.getGameOverHeadline())
             .fontSize(38)
             .fontWeight(FontWeight.Medium)
-            .fontColor(AtelierPalette.WARM_WHITE)
+            .fontColor(AtelierPalette.INK_PRIMARY)
             .letterSpacing(-0.5)
 
           Text(`${this.getGameOverSubtitle()}  ·  共 ${this.moveHistory.length} 步`)
             .fontSize(12)
-            .fontColor(AtelierPalette.SILVER)
+            .fontColor(AtelierPalette.INK_MUTED)
             .margin({ bottom: 8 })
 
           CinematicGoldButton({
@@ -1381,31 +1383,31 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 42,
+          radius: 38,
           saturation: 1.9,
-          brightness: 1.15,
+          brightness: 1.06,
           color: AtelierPalette.GLASS_SHEET_FILL
         })
         .systemMaterial(this.sheetGlassMaterial)
         .border({
-          width: { top: 1.3, bottom: 0.9, left: 0.85, right: 0.85 },
+          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
           color: {
             top: AtelierPalette.GLASS_GLINT_TOP,
-            bottom: AtelierPalette.GLASS_GLINT_GOLD,
+            bottom: AtelierPalette.GLASS_GLINT_BLUE,
             left: AtelierPalette.GLASS_GLINT_SIDE,
             right: AtelierPalette.GLASS_GLINT_SIDE
           }
         })
-        .shadow({ radius: 48, color: 'rgba(0, 0, 0, 0.68)', offsetX: 0, offsetY: 18 })
+        .shadow({ radius: 40, color: 'rgba(15, 52, 108, 0.20)', offsetX: 0, offsetY: 16 })
 
         Row()
           .width('56%')
-          .height(1.1)
+          .height(1.2)
           .linearGradient({
             angle: 90,
             colors: [
               ['rgba(255, 255, 255, 0.0)', 0.0],
-              ['rgba(255, 255, 255, 0.85)', 0.5],
+              ['rgba(255, 255, 255, 0.98)', 0.5],
               ['rgba(255, 255, 255, 0.0)', 1.0]
             ]
           })

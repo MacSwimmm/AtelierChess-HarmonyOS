@@ -11,7 +11,7 @@ const DOMAIN = 0x3200;
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
     } catch (err) {
       hilog.error(DOMAIN, 'AtelierChess', 'setColorMode failed: %{public}s', JSON.stringify(err));
     }
@@ -29,9 +29,9 @@ export default class EntryAbility extends UIAbility {
           mainWindow.setWindowLayoutFullScreen(true);
           mainWindow.setWindowSystemBarProperties({
             statusBarColor: '#00000000',
-            statusBarContentColor: '#F3EFE8',
+            statusBarContentColor: '#0F243D',
             navigationBarColor: '#00000000',
-            navigationBarContentColor: '#F3EFE8'
+            navigationBarContentColor: '#0F243D'
           });
 
           const sysArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);

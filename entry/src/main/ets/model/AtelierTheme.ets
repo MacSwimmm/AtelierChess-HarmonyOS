@@ -1,64 +1,66 @@
 /**
- * Atelier Chess 电影暗场 × 鸿蒙液态玻璃设计系统令牌
- * 严格遵循 Cinematic 配色规范（#05060a / #141821 / #f3efe8 / #e4c063 / #9aa6b8）
- * 配合高通透、强曲面高光与真实背景折射的液态玻璃材质层。
+ * Atelier Chess 冰川蓝白 × 晶透液态玻璃设计系统令牌
+ * 视觉调性：清新通透的瓷白雾底 + 阿尔卑斯冰川蔚蓝 + 晶透折射液态玻璃
  */
 import { uiMaterial } from '@kit.ArkUI';
 
 export class AtelierPalette {
-  // Cinematic 核心五色
-  static readonly FILM_BLACK: string = '#05060A';
-  static readonly CARD_DARK: string = '#141821';
-  static readonly CARD_ELEVATED: string = '#1B2130';
-  static readonly WARM_WHITE: string = '#F3EFE8';
-  static readonly WARM_GOLD: string = '#E4C063';
-  static readonly WARM_GOLD_BRIGHT: string = '#EFCE78';
-  static readonly SILVER: string = '#9AA6B8';
-  static readonly SILVER_DIM: string = 'rgba(154, 166, 184, 0.56)';
+  // 核心蓝白通透体系
+  static readonly CANVAS_BG: string = '#EEF5FC';          // 清透冰雾白底
+  static readonly SURFACE_PURE: string = '#FFFFFF';       // 瓷白高光面
+  static readonly SURFACE_SOFT: string = '#F5F9FE';       // 柔和云白面
+  static readonly INK_PRIMARY: string = '#0F243D';        // 深邃北欧海军蓝墨（替代死黑）
+  static readonly INK_MUTED: string = '#567292';          // 雾蓝次级文字
+  static readonly INK_SUBTLE: string = 'rgba(86, 114, 146, 0.62)';
 
-  // 棋盘电影暗场柔和板岩配色（低刺眼、高质感、凸显棋子立体轮廓）
-  static readonly BOARD_LIGHT: string = '#2B3343';
-  static readonly BOARD_DARK: string = '#141925';
-  static readonly BOARD_FRAME_RIM: string = 'rgba(243, 239, 232, 0.16)';
-  static readonly BOARD_SELECTED: string = 'rgba(228, 192, 99, 0.34)';
-  static readonly BOARD_LAST_FROM: string = 'rgba(228, 192, 99, 0.13)';
-  static readonly BOARD_LAST_TO: string = 'rgba(228, 192, 99, 0.24)';
-  static readonly BOARD_LEGAL_DOT: string = 'rgba(228, 192, 99, 0.86)';
-  static readonly BOARD_HINT_ARROW: string = 'rgba(228, 192, 99, 0.86)';
+  // 主强调色：清澈蔚蓝 / 冰川蓝
+  static readonly AZURE: string = '#1E6EEB';
+  static readonly AZURE_BRIGHT: string = '#3584F7';
+  static readonly AZURE_DEEP: string = '#1452B8';
+  static readonly AZURE_MIST: string = '#DCEBFB';
+  static readonly AZURE_GLOW: string = 'rgba(30, 110, 235, 0.28)';
 
-  // 雕塑感白象牙 / 黑曜石棋子配色
-  static readonly PIECE_WHITE_FILL: string = '#F3EFE8';
-  static readonly PIECE_WHITE_STROKE: string = '#090C14';
-  static readonly PIECE_WHITE_ACCENT: string = '#CFA94E';
-  static readonly PIECE_BLACK_FILL: string = '#111724';
-  static readonly PIECE_BLACK_STROKE: string = '#020306';
-  static readonly PIECE_BLACK_ACCENT: string = '#AAB6C8';
-  static readonly PIECE_BLACK_RIM: string = 'rgba(243, 239, 232, 0.42)';
+  // 棋盘蓝白通透配色（久看不刺眼、棋子对比清晰）
+  static readonly BOARD_LIGHT: string = '#F9FCFF';        // 瓷雪白格
+  static readonly BOARD_DARK: string = '#BED5EC';         // 冰川雾蓝格
+  static readonly BOARD_SELECTED: string = 'rgba(30, 110, 235, 0.34)';
+  static readonly BOARD_LAST_FROM: string = 'rgba(30, 110, 235, 0.14)';
+  static readonly BOARD_LAST_TO: string = 'rgba(30, 110, 235, 0.26)';
+  static readonly BOARD_LEGAL_DOT: string = 'rgba(20, 82, 184, 0.78)';
+  static readonly BOARD_HINT_ARROW: string = 'rgba(20, 82, 184, 0.84)';
 
-  // 将军警示暗红光晕
-  static readonly CHECK_STAMP: string = '#E05A5A';
-  static readonly CHECK_GLOW: string = 'rgba(224, 90, 90, 0.36)';
+  // 雕塑感白瓷与深海蓝宝棋子
+  static readonly PIECE_WHITE_FILL: string = '#FFFFFF';
+  static readonly PIECE_WHITE_STROKE: string = '#183459';
+  static readonly PIECE_WHITE_ACCENT: string = '#68A4EC';
+  static readonly PIECE_BLACK_FILL: string = '#152A47';   // 深海午夜蓝，与蓝白体系高度融合
+  static readonly PIECE_BLACK_STROKE: string = '#0A1628';
+  static readonly PIECE_BLACK_ACCENT: string = '#88BCEF';
+  static readonly PIECE_BLACK_RIM: string = 'rgba(182, 214, 248, 0.52)';
 
-  // 高通透液态玻璃表面层与高光边
-  static readonly GLASS_CLEAR_FILL: string = 'rgba(255, 255, 255, 0.09)';
-  static readonly GLASS_CLEAR_PRESSED: string = 'rgba(255, 255, 255, 0.17)';
-  static readonly GLASS_SHEET_FILL: string = 'rgba(20, 24, 33, 0.72)';
-  static readonly GLASS_GLINT_TOP: string = 'rgba(255, 255, 255, 0.56)';
-  static readonly GLASS_GLINT_GOLD: string = 'rgba(228, 192, 99, 0.32)';
-  static readonly GLASS_GLINT_SIDE: string = 'rgba(255, 255, 255, 0.15)';
-  static readonly GLASS_GLINT_BOTTOM: string = 'rgba(243, 239, 232, 0.24)';
-  static readonly GLASS_LIGHT_FEEDBACK: string = '#EFCE78';
-  static readonly GOLD_SHADOW: string = 'rgba(228, 192, 99, 0.28)';
+  // 将军警示珊瑚红
+  static readonly CHECK_STAMP: string = '#E04D5B';
+  static readonly CHECK_GLOW: string = 'rgba(224, 77, 91, 0.34)';
+
+  // 浅色晶透液态玻璃材质与镜面高光
+  static readonly GLASS_CLEAR_FILL: string = 'rgba(255, 255, 255, 0.44)';
+  static readonly GLASS_CLEAR_PRESSED: string = 'rgba(255, 255, 255, 0.64)';
+  static readonly GLASS_SHEET_FILL: string = 'rgba(244, 249, 255, 0.80)';
+  static readonly GLASS_GLINT_TOP: string = 'rgba(255, 255, 255, 0.96)';
+  static readonly GLASS_GLINT_BLUE: string = 'rgba(30, 110, 235, 0.28)';
+  static readonly GLASS_GLINT_SIDE: string = 'rgba(255, 255, 255, 0.72)';
+  static readonly GLASS_SHADOW: string = 'rgba(15, 52, 108, 0.14)';
+  static readonly GLASS_LIGHT_FEEDBACK: string = '#BCE0FF';
 }
 
 export class AtelierMetrics {
-  static readonly CARD_RADIUS: number = 14;
-  static readonly BOARD_RADIUS: number = 16;
+  static readonly CARD_RADIUS: number = 16;
+  static readonly BOARD_RADIUS: number = 18;
   static readonly PILL_RADIUS: number = 999;
   static readonly SHEET_RADIUS: number = 28;
 
-  static readonly GLASS_PRESS_MS: number = 110;
-  static readonly GLASS_SPRING_MS: number = 420;
+  static readonly GLASS_PRESS_MS: number = 100;
+  static readonly GLASS_SPRING_MS: number = 400;
   static readonly CTA_TRANSITION_MS: number = 280;
 }
 
@@ -84,7 +86,7 @@ export function buildHarmonyLiquidGlass(
       });
     }
   } catch (_err) {
-    // 模拟器或不支持沉浸材质的设备自动使用多层光学 backgroundEffect 渲染
+    // 模拟器或不支持沉浸材质的设备自动使用多层晶透 backgroundEffect 渲染
   }
   return undefined;
 }

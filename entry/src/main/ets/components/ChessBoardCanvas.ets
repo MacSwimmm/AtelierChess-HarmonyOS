@@ -356,14 +356,14 @@ export struct ChessBoardCanvas {
           this.onSquareTap(boardRow, boardCol);
         })
 
-      // 2. 落盘暖金微光涟漪（原生 GPU 合成缩放与透明度）
+      // 2. 落盘蔚蓝微光涟漪（原生 GPU 合成缩放与透明度）
       Stack({ alignContent: Alignment.Center }) {
         Circle()
           .width(this.getCellSize() * 0.78)
           .height(this.getCellSize() * 0.78)
           .fill(Color.Transparent)
-          .stroke(AtelierPalette.WARM_GOLD)
-          .strokeWidth(1.8)
+          .stroke(AtelierPalette.AZURE)
+          .strokeWidth(2.0)
       }
       .width(this.getCellSize())
       .height(this.getCellSize())
@@ -411,21 +411,21 @@ export struct ChessBoardCanvas {
     .height(this.boardSize)
     .borderRadius(AtelierMetrics.BOARD_RADIUS)
     .clip(true)
-    .backgroundColor(AtelierPalette.CARD_DARK)
+    .backgroundColor(AtelierPalette.SURFACE_PURE)
     .border({
-      width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
+      width: { top: 1.4, bottom: 1.0, left: 1.0, right: 1.0 },
       color: {
-        top: 'rgba(243, 239, 232, 0.30)',
-        bottom: 'rgba(228, 192, 99, 0.18)',
-        left: 'rgba(243, 239, 232, 0.12)',
-        right: 'rgba(243, 239, 232, 0.12)'
+        top: 'rgba(255, 255, 255, 0.96)',
+        bottom: 'rgba(30, 110, 235, 0.22)',
+        left: 'rgba(255, 255, 255, 0.80)',
+        right: 'rgba(255, 255, 255, 0.80)'
       }
     })
     .shadow({
-      radius: 42,
-      color: 'rgba(0, 0, 0, 0.62)',
+      radius: 36,
+      color: 'rgba(15, 52, 108, 0.16)',
       offsetX: 0,
-      offsetY: 18
+      offsetY: 16
     })
   }
 
@@ -462,8 +462,8 @@ export struct ChessBoardCanvas {
       const y = sv.row * cell;
       ctx.fillStyle = AtelierPalette.BOARD_SELECTED;
       ctx.fillRect(x, y, cell, cell);
-      ctx.strokeStyle = AtelierPalette.WARM_GOLD;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = AtelierPalette.AZURE;
+      ctx.lineWidth = 1.8;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
 
@@ -520,8 +520,8 @@ export struct ChessBoardCanvas {
           cell,
           rot,
           isSel ? 1.08 : 1.0,
-          isSel ? 6.2 : 2.4,
-          isSel ? 0.28 : 0.36
+          isSel ? 5.6 : 2.2,
+          isSel ? 0.22 : 0.18
         );
       }
     }
@@ -550,8 +550,8 @@ export struct ChessBoardCanvas {
     ctx.fillStyle = fill;
     ctx.fillRect(x, y, cell, cell);
     if (drawRim) {
-      ctx.strokeStyle = 'rgba(228, 192, 99, 0.52)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(30, 110, 235, 0.56)';
+      ctx.lineWidth = 1.3;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
   }
@@ -565,7 +565,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 7 - vr : vr;
       const bc = this.boardFlipped ? 7 : 0;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? 'rgba(243, 239, 232, 0.44)' : 'rgba(154, 166, 184, 0.44)';
+      ctx.fillStyle = isLight ? 'rgba(20, 82, 184, 0.52)' : 'rgba(15, 36, 61, 0.56)';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(RANKS[br], 3.5, vr * cell + 3);
@@ -575,7 +575,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 0 : 7;
       const bc = this.boardFlipped ? 7 - vc : vc;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? 'rgba(243, 239, 232, 0.44)' : 'rgba(154, 166, 184, 0.44)';
+      ctx.fillStyle = isLight ? 'rgba(20, 82, 184, 0.52)' : 'rgba(15, 36, 61, 0.56)';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
       ctx.fillText(FILES[bc], (vc + 1) * cell - 3.5, 8 * cell - 2.5);
@@ -599,7 +599,7 @@ export struct ChessBoardCanvas {
       if (move.captured) {
         ctx.beginPath();
         ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2);
-        ctx.strokeStyle = AtelierPalette.WARM_GOLD;
+        ctx.strokeStyle = AtelierPalette.AZURE;
         ctx.lineWidth = 2.4;
         ctx.stroke();
       } else {
@@ -628,7 +628,7 @@ export struct ChessBoardCanvas {
 
     ctx.save();
     ctx.strokeStyle = AtelierPalette.BOARD_HINT_ARROW;
-    ctx.fillStyle = AtelierPalette.WARM_GOLD;
+    ctx.fillStyle = AtelierPalette.AZURE_DEEP;
     ctx.lineWidth = cell * 0.12;
     ctx.lineCap = 'round';
 
@@ -666,7 +666,7 @@ export struct ChessBoardCanvas {
   ): void {
     const scale = (cell / 100.0) * pieceScale;
 
-    // 1. 柔和投影
+    // 1. 柔和冷蓝投影
     ctx.save();
     ctx.translate(cx, cy + shadowOffsetY);
     if (rotate180) {
@@ -674,7 +674,7 @@ export struct ChessBoardCanvas {
     }
     ctx.scale(scale, scale);
     this.tracePiecePath(ctx, kind);
-    ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(15, 36, 61, ${shadowAlpha.toFixed(3)})`;
     ctx.fill();
     ctx.restore();
 
@@ -822,7 +822,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(15, -9);
       ctx.stroke();
     } else if (kind === 'b') {
-      ctx.strokeStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.WARM_GOLD;
+      ctx.strokeStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_ACCENT;
       ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(-5, -14);
@@ -835,7 +835,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(11, 14);
       ctx.stroke();
     } else if (kind === 'n') {
-      ctx.fillStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.WARM_GOLD;
+      ctx.fillStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_ACCENT;
       ctx.beginPath();
       ctx.arc(-9, -11, 2.8, 0, Math.PI * 2);
       ctx.fill();
@@ -846,7 +846,7 @@ export struct ChessBoardCanvas {
       ctx.quadraticCurveTo(15, -4, 9, 15);
       ctx.stroke();
     } else if (kind === 'q') {
-      ctx.fillStyle = AtelierPalette.WARM_GOLD;
+      ctx.fillStyle = color === 'w' ? AtelierPalette.AZURE : AtelierPalette.PIECE_BLACK_ACCENT;
       const crownTips: number[][] = [[-31, -21], [-13, -30], [0, -35], [13, -30], [31, -21]];
       for (const pt of crownTips) {
         ctx.beginPath();
@@ -860,7 +860,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(16, 17);
       ctx.stroke();
     } else if (kind === 'k') {
-      ctx.strokeStyle = color === 'w' ? accent : AtelierPalette.WARM_GOLD;
+      ctx.strokeStyle = color === 'w' ? accent : AtelierPalette.PIECE_BLACK_ACCENT;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(0, -8);

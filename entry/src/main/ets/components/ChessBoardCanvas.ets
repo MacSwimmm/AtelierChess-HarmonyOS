@@ -1,11 +1,13 @@
 /**
- * 电影暗场矢量国际象棋棋盘（Canvas 渲染）
- * 特点：
- * 1. 柔和暗板岩棋格 + 16vp 玻璃圆角细框 + 轻盈环境浮影
- * 2. 暖象牙白棋与黑曜石黑棋（黑棋自带柔和银白微光轮廓，在暗场中雕塑感十足）
- * 3. 暖金高亮轨迹、合法点位与 Stockfish 提示箭头
- * 4. 同机双人面对面模式下，黑方棋子自动旋转 180°
+ * 电影暗场矢量国际象棋棋盘（Canvas + 60/120Hz VSync 缓动视效引擎）
+ * 动效工艺：
+ * 1. 落盘缓动滑行（380ms 柔缓减速曲线 + 轻盈抬升弧度 + 动态阴影分离 + 落盘暖金微光涟漪）
+ * 2. 王车易位双子同步优雅滑行；被吃棋子平滑渐隐消散，不再瞬间突兀消失
+ * 3. 选中棋子轻盈浮起（220ms）+ 合法落点/吃子光环柔和绽放
+ * 4. Stockfish 暖金提示箭头平滑延伸绘制（320ms）
+ * 5. 优先接入鸿蒙原生 displaySync VSync 帧同步（空闲自动停止，零耗电），异常自动降级 60fps 定时器
  */
+import { displaySync } from '@kit.ArkGraphics2D';
 import {
   ChessMove,
   FILES,
@@ -19,40 +21,284 @@ import {
 } from '../engine/ChessTypes';
 import { AtelierMetrics, AtelierPalette } from '../model/AtelierTheme';
 
+interface ActivePieceFlight {
+  piece: Piece;
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+}
+
+interface ActiveMoveAnimation {
+  startTimeMs: number;
+  durationMs: number;
+  primary: ActivePieceFlight;
+  rookFlight?: ActivePieceFlight;
+  capturedPiece?: Piece;
+  capturedRow: number;
+  capturedCol: number;
+  rippleStartMs: number;
+  rippleDurationMs: number;
+}
+
 @Component
 export struct ChessBoardCanvas {
-  @Prop @Watch('scheduleRender') boardSize: number = 340;
-  @Prop @Watch('scheduleRender') boardFlipped: boolean = false;
-  @Prop @Watch('scheduleRender') gameMode: GameMode = 'ai';
-  @Prop @Watch('scheduleRender') tabletopOrientation: TabletopOrientation = 'face_to_face';
-  @Prop @Watch('scheduleRender') selectedSquare: SquareCoord | undefined = undefined;
-  @Prop @Watch('scheduleRender') legalTargets: ChessMove[] = [];
-  @Prop @Watch('scheduleRender') lastMove: ChessMove | undefined = undefined;
-  @Prop @Watch('scheduleRender') hintMove: ChessMove | undefined = undefined;
-  @Prop @Watch('scheduleRender') checkedKingSquare: SquareCoord | undefined = undefined;
-  @Prop @Watch('scheduleRender') boardMatrix: (Piece | undefined)[][] = [];
-  @Prop @Watch('scheduleRender') boardVersion: number = 0;
+  @Prop @Watch('onPropsChanged') boardSize: number = 340;
+  @Prop @Watch('onPropsChanged') boardFlipped: boolean = false;
+  @Prop @Watch('onPropsChanged') gameMode: GameMode = 'ai';
+  @Prop @Watch('onPropsChanged') tabletopOrientation: TabletopOrientation = 'face_to_face';
+  @Prop @Watch('onPropsChanged') selectedSquare: SquareCoord | undefined = undefined;
+  @Prop @Watch('onPropsChanged') legalTargets: ChessMove[] = [];
+  @Prop @Watch('onPropsChanged') lastMove: ChessMove | undefined = undefined;
+  @Prop @Watch('onPropsChanged') hintMove: ChessMove | undefined = undefined;
+  @Prop @Watch('onPropsChanged') checkedKingSquare: SquareCoord | undefined = undefined;
+  @Prop @Watch('onPropsChanged') boardMatrix: (Piece | undefined)[][] = [];
+  @Prop @Watch('onPropsChanged') moveAnimSeq: number = 0;
+  @Prop @Watch('onPropsChanged') boardVersion: number = 0;
 
   onSquareTap: (row: number, col: number) => void = () => {};
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private isCanvasReady: boolean = false;
-  private pendingRenderTimer: number = -1;
+  private pendingSyncTimer: number = -1;
 
-  scheduleRender(): void {
+  // VSync 帧同步循环句柄（仅在有动画运行时开启，结束后立即停表）
+  private vsync: displaySync.DisplaySync | undefined = undefined;
+  private fallbackTimerId: number = -1;
+  private isLoopRunning: boolean = false;
+
+  // 动画状态追踪
+  private lastAnimatedSeq: number = 0;
+  private activeMoveAnim: ActiveMoveAnimation | undefined = undefined;
+
+  private lastSelectedKey: string = '';
+  private selectionStartMs: number = 0;
+
+  private lastHintKey: string = '';
+  private hintStartMs: number = 0;
+
+  // 电影缓动节奏参数（从容、丝滑、有重量感）
+  private readonly MOVE_DURATION_MS: number = 380;
+  private readonly RIPPLE_DURATION_MS: number = 420;
+  private readonly SELECT_DURATION_MS: number = 220;
+  private readonly HINT_DURATION_MS: number = 320;
+
+  aboutToDisappear(): void {
+    this.stopAnimationLoop();
+    if (this.pendingSyncTimer !== -1) {
+      clearTimeout(this.pendingSyncTimer);
+      this.pendingSyncTimer = -1;
+    }
+    if (this.vsync) {
+      try {
+        this.vsync.off('frame');
+      } catch (_err) {
+        // 忽略释放异常
+      }
+      this.vsync = undefined;
+    }
+  }
+
+  onPropsChanged(): void {
     if (!this.isCanvasReady) {
       return;
     }
-    if (this.pendingRenderTimer !== -1) {
-      clearTimeout(this.pendingRenderTimer);
+    if (this.pendingSyncTimer !== -1) {
+      clearTimeout(this.pendingSyncTimer);
     }
-    this.pendingRenderTimer = setTimeout(() => {
-      this.pendingRenderTimer = -1;
+    // 合并同一帧内多个 @Prop 同步后再触发动画状态机与绘制
+    this.pendingSyncTimer = setTimeout(() => {
+      this.pendingSyncTimer = -1;
       if (this.isCanvasReady) {
-        this.renderBoard();
+        this.syncAnimationsAndDraw();
       }
     }, 0);
+  }
+
+  private syncAnimationsAndDraw(): void {
+    const now = Date.now();
+
+    // 1. 检测新的落子动作（moveAnimSeq 递增）或重置/悔棋（moveAnimSeq 归零）
+    if (this.moveAnimSeq === 0) {
+      this.lastAnimatedSeq = 0;
+      this.activeMoveAnim = undefined;
+    } else if (this.moveAnimSeq !== this.lastAnimatedSeq) {
+      this.lastAnimatedSeq = this.moveAnimSeq;
+      if (this.lastMove) {
+        this.startMoveAnimation(this.lastMove, now);
+      } else {
+        this.activeMoveAnim = undefined;
+      }
+    }
+
+    // 2. 检测选子变化 -> 触发微抬与合法点绽放动画
+    const selKey = this.selectedSquare ? `${this.selectedSquare.row}_${this.selectedSquare.col}` : '';
+    if (selKey !== this.lastSelectedKey) {
+      this.lastSelectedKey = selKey;
+      if (selKey.length > 0) {
+        this.selectionStartMs = now;
+      } else {
+        this.selectionStartMs = 0;
+      }
+    }
+
+    // 3. 检测 Stockfish 提示箭头变化 -> 触发缓绘延伸动画
+    const hintKey = this.hintMove
+      ? `${this.hintMove.fromRow}_${this.hintMove.fromCol}_${this.hintMove.toRow}_${this.hintMove.toCol}`
+      : '';
+    if (hintKey !== this.lastHintKey) {
+      this.lastHintKey = hintKey;
+      if (hintKey.length > 0) {
+        this.hintStartMs = now;
+      } else {
+        this.hintStartMs = 0;
+      }
+    }
+
+    this.renderFrame(now);
+    if (this.hasRunningAnimations(now)) {
+      this.startAnimationLoop();
+    } else {
+      this.stopAnimationLoop();
+    }
+  }
+
+  private startMoveAnimation(move: ChessMove, now: number): void {
+    const landedPiece: Piece = move.promotion
+      ? { color: move.piece.color, kind: move.promotion }
+      : { color: move.piece.color, kind: move.piece.kind };
+
+    let rookFlight: ActivePieceFlight | undefined = undefined;
+    if (move.isCastleKingside) {
+      rookFlight = {
+        piece: { color: move.piece.color, kind: 'r' },
+        fromRow: move.fromRow,
+        fromCol: 7,
+        toRow: move.fromRow,
+        toCol: 5
+      };
+    } else if (move.isCastleQueenside) {
+      rookFlight = {
+        piece: { color: move.piece.color, kind: 'r' },
+        fromRow: move.fromRow,
+        fromCol: 0,
+        toRow: move.fromRow,
+        toCol: 3
+      };
+    }
+
+    const capRow = move.isEnPassant ? move.fromRow : move.toRow;
+    const capCol = move.toCol;
+
+    this.activeMoveAnim = {
+      startTimeMs: now,
+      durationMs: this.MOVE_DURATION_MS,
+      primary: {
+        piece: landedPiece,
+        fromRow: move.fromRow,
+        fromCol: move.fromCol,
+        toRow: move.toRow,
+        toCol: move.toCol
+      },
+      rookFlight: rookFlight,
+      capturedPiece: move.captured ? { color: move.captured.color, kind: move.captured.kind } : undefined,
+      capturedRow: capRow,
+      capturedCol: capCol,
+      rippleStartMs: now + Math.round(this.MOVE_DURATION_MS * 0.72),
+      rippleDurationMs: this.RIPPLE_DURATION_MS
+    };
+  }
+
+  private hasRunningAnimations(now: number): boolean {
+    if (this.activeMoveAnim) {
+      const moveEnd = this.activeMoveAnim.startTimeMs + this.activeMoveAnim.durationMs;
+      const rippleEnd = this.activeMoveAnim.rippleStartMs + this.activeMoveAnim.rippleDurationMs;
+      if (now < Math.max(moveEnd, rippleEnd)) {
+        return true;
+      }
+      this.activeMoveAnim = undefined;
+    }
+    if (this.selectionStartMs > 0 && now < this.selectionStartMs + this.SELECT_DURATION_MS) {
+      return true;
+    }
+    if (this.hintStartMs > 0 && now < this.hintStartMs + this.HINT_DURATION_MS) {
+      return true;
+    }
+    return false;
+  }
+
+  private startAnimationLoop(): void {
+    if (this.isLoopRunning) {
+      return;
+    }
+    this.isLoopRunning = true;
+
+    try {
+      if (!this.vsync) {
+        this.vsync = displaySync.create();
+        this.vsync.setExpectedFrameRateRange({
+          expected: 120,
+          min: 60,
+          max: 120
+        });
+        this.vsync.on('frame', () => {
+          this.onAnimationTick();
+        });
+      }
+      this.vsync.start();
+    } catch (_err) {
+      // 若设备不支持 displaySync，回退至 60fps 定时器
+      this.fallbackTimerId = setInterval(() => {
+        this.onAnimationTick();
+      }, 16);
+    }
+  }
+
+  private stopAnimationLoop(): void {
+    if (!this.isLoopRunning) {
+      return;
+    }
+    this.isLoopRunning = false;
+
+    if (this.vsync) {
+      try {
+        this.vsync.stop();
+      } catch (_err) {
+        // 忽略停止异常
+      }
+    }
+    if (this.fallbackTimerId !== -1) {
+      clearInterval(this.fallbackTimerId);
+      this.fallbackTimerId = -1;
+    }
+  }
+
+  private onAnimationTick(): void {
+    if (!this.isCanvasReady) {
+      this.stopAnimationLoop();
+      return;
+    }
+    const now = Date.now();
+    this.renderFrame(now);
+    if (!this.hasRunningAnimations(now)) {
+      this.stopAnimationLoop();
+      // 补绘一帧精准终态
+      this.renderFrame(Date.now());
+    }
+  }
+
+  /**
+   * 电影级丝滑缓出曲线（Quintic-Cubic 混合减速，起势利落、落盘如丝绒轻触）
+   */
+  private easeOutVelvet(t: number): number {
+    const c = Math.max(0, Math.min(1, t));
+    return 1.0 - Math.pow(1.0 - c, 3.6);
+  }
+
+  private easeOutCubic(t: number): number {
+    const c = Math.max(0, Math.min(1, t));
+    return 1.0 - Math.pow(1.0 - c, 3.0);
   }
 
   build() {
@@ -64,7 +310,7 @@ export struct ChessBoardCanvas {
         .clip(true)
         .onReady(() => {
           this.isCanvasReady = true;
-          this.renderBoard();
+          this.syncAnimationsAndDraw();
         })
         .onClick((event: ClickEvent) => {
           const cellSize = this.boardSize / 8.0;
@@ -100,7 +346,7 @@ export struct ChessBoardCanvas {
     })
   }
 
-  private renderBoard(): void {
+  private renderFrame(now: number): void {
     const size = this.boardSize;
     if (size <= 0) {
       return;
@@ -123,20 +369,43 @@ export struct ChessBoardCanvas {
       }
     }
 
-    // 2. 绘制上一步落子暖金柔光轨迹
+    // 2. 绘制上一步落子暖金柔光轨迹（随落盘渐入，柔和不突兀）
     if (this.lastMove) {
-      this.drawSquareHighlight(this.lastMove.fromRow, this.lastMove.fromCol, cell, AtelierPalette.BOARD_LAST_FROM, false);
-      this.drawSquareHighlight(this.lastMove.toRow, this.lastMove.toCol, cell, AtelierPalette.BOARD_LAST_TO, true);
+      let highlightAlpha = 1.0;
+      if (this.activeMoveAnim) {
+        const rawT = (now - this.activeMoveAnim.startTimeMs) / this.activeMoveAnim.durationMs;
+        highlightAlpha = 0.35 + 0.65 * this.easeOutCubic(rawT);
+      }
+      this.drawSquareHighlight(
+        this.lastMove.fromRow,
+        this.lastMove.fromCol,
+        cell,
+        `rgba(228, 192, 99, ${(0.13 * highlightAlpha).toFixed(3)})`,
+        false,
+        highlightAlpha
+      );
+      this.drawSquareHighlight(
+        this.lastMove.toRow,
+        this.lastMove.toCol,
+        cell,
+        `rgba(228, 192, 99, ${(0.24 * highlightAlpha).toFixed(3)})`,
+        true,
+        highlightAlpha
+      );
     }
 
-    // 3. 绘制选中棋格（暖金高光内框）
+    // 3. 绘制选中棋格（柔和暖金亮框）
+    let selProgress = 1.0;
     if (this.selectedSquare) {
+      if (this.selectionStartMs > 0) {
+        selProgress = this.easeOutCubic((now - this.selectionStartMs) / this.SELECT_DURATION_MS);
+      }
       const sv = this.toVisual(this.selectedSquare.row, this.selectedSquare.col);
       const x = sv.col * cell;
       const y = sv.row * cell;
-      ctx.fillStyle = AtelierPalette.BOARD_SELECTED;
+      ctx.fillStyle = `rgba(228, 192, 99, ${(0.34 * selProgress).toFixed(3)})`;
       ctx.fillRect(x, y, cell, cell);
-      ctx.strokeStyle = AtelierPalette.WARM_GOLD;
+      ctx.strokeStyle = `rgba(228, 192, 99, ${(0.95 * selProgress).toFixed(3)})`;
       ctx.lineWidth = 1.6;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
@@ -158,11 +427,21 @@ export struct ChessBoardCanvas {
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
 
-    // 5. 绘制克制细腻的坐标角标
+    // 5. 绘制棋盘坐标角标
     this.drawCoordinates(cell);
 
-    // 6. 绘制雕塑感棋子（同机面对面模式黑棋自动旋转 180°）
+    // 计算当前移动动画进度（若正在飞行中，跳过目标格静态棋子，改由顶层飞行层绘制）
+    const moveAnim = this.activeMoveAnim;
+    let moveRawT = 1.0;
+    let isMoveFlying = false;
+    if (moveAnim) {
+      moveRawT = (now - moveAnim.startTimeMs) / moveAnim.durationMs;
+      isMoveFlying = moveRawT < 1.0;
+    }
+
     const isFaceToFace = this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face';
+
+    // 6. 绘制所有静止棋子（被选中棋子带有轻盈微抬缩放与柔和投影分离）
     for (let br = 0; br < 8; br++) {
       if (!this.boardMatrix[br]) {
         continue;
@@ -172,21 +451,162 @@ export struct ChessBoardCanvas {
         if (!piece) {
           continue;
         }
+        if (isMoveFlying && moveAnim) {
+          if (br === moveAnim.primary.toRow && bc === moveAnim.primary.toCol) {
+            continue;
+          }
+          if (moveAnim.rookFlight && br === moveAnim.rookFlight.toRow && bc === moveAnim.rookFlight.toCol) {
+            continue;
+          }
+        }
+
         const v = this.toVisual(br, bc);
         const cx = v.col * cell + cell / 2;
         const cy = v.row * cell + cell / 2;
         const rotate180 = isFaceToFace && piece.color === 'b';
-        this.drawPiece(piece.kind, piece.color, cx, cy, cell, rotate180);
+
+        let pieceScale = 1.0;
+        let liftY = 0.0;
+        let shadowY = 2.4;
+        let shadowAlpha = 0.36;
+
+        if (this.selectedSquare && this.selectedSquare.row === br && this.selectedSquare.col === bc) {
+          pieceScale = 1.0 + 0.085 * selProgress;
+          liftY = -3.0 * selProgress;
+          shadowY = 2.4 + 4.4 * selProgress;
+          shadowAlpha = 0.36 - 0.08 * selProgress;
+        }
+
+        this.drawPiece(piece.kind, piece.color, cx, cy + liftY, cell, rotate180, pieceScale, shadowY, shadowAlpha, 1.0);
       }
     }
 
-    // 7. 绘制 Stockfish 暖金提示箭头
-    if (this.hintMove) {
-      this.drawHintArrow(this.hintMove, cell);
+    // 7. 绘制被吃棋子的平滑渐隐消散（飞行前 62% 温柔淡出）
+    if (isMoveFlying && moveAnim && moveAnim.capturedPiece) {
+      const capFadeT = Math.min(1.0, Math.max(0.0, moveRawT / 0.62));
+      if (capFadeT < 1.0) {
+        const capAlpha = 1.0 - this.easeOutCubic(capFadeT);
+        const capScale = 1.0 - 0.16 * capFadeT;
+        const cv = this.toVisual(moveAnim.capturedRow, moveAnim.capturedCol);
+        const cx = cv.col * cell + cell / 2;
+        const cy = cv.row * cell + cell / 2;
+        const rot = isFaceToFace && moveAnim.capturedPiece.color === 'b';
+        this.drawPiece(
+          moveAnim.capturedPiece.kind,
+          moveAnim.capturedPiece.color,
+          cx,
+          cy,
+          cell,
+          rot,
+          capScale,
+          2.2,
+          0.26 * capAlpha,
+          capAlpha
+        );
+      }
     }
 
-    // 8. 绘制合法目标点与可吃子光环
-    this.drawLegalMoveHints(cell);
+    // 8. 绘制落盘暖金微光涟漪（触盘瞬间向外轻柔扩散消散）
+    if (moveAnim && now >= moveAnim.rippleStartMs) {
+      const ripT = (now - moveAnim.rippleStartMs) / moveAnim.rippleDurationMs;
+      if (ripT >= 0 && ripT < 1.0) {
+        const easedRip = this.easeOutCubic(ripT);
+        const rv = this.toVisual(moveAnim.primary.toRow, moveAnim.primary.toCol);
+        const rcx = rv.col * cell + cell / 2;
+        const rcy = rv.row * cell + cell / 2;
+        const radius = cell * (0.20 + 0.36 * easedRip);
+        const alpha = 0.56 * (1.0 - easedRip);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(rcx, rcy, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(228, 192, 99, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 2.0 * (1.0 - 0.5 * easedRip);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 9. 绘制顶层正在滑行落盘的棋子（含王车易位双子同步滑行与轻盈抬落物理）
+    if (isMoveFlying && moveAnim) {
+      const eased = this.easeOutVelvet(moveRawT);
+      const liftArc = Math.sin(eased * Math.PI);
+      const flyScale = 1.0 + 0.13 * liftArc;
+      const liftOffset = -4.5 * liftArc;
+      const flyShadowY = 2.4 + 9.0 * liftArc;
+      const flyShadowAlpha = 0.36 - 0.12 * liftArc;
+
+      if (moveAnim.rookFlight) {
+        this.drawFlyingPiece(
+          moveAnim.rookFlight,
+          eased,
+          cell,
+          isFaceToFace,
+          1.0 + 0.08 * liftArc,
+          -2.8 * liftArc,
+          2.4 + 6.0 * liftArc,
+          flyShadowAlpha
+        );
+      }
+
+      this.drawFlyingPiece(
+        moveAnim.primary,
+        eased,
+        cell,
+        isFaceToFace,
+        flyScale,
+        liftOffset,
+        flyShadowY,
+        flyShadowAlpha
+      );
+    }
+
+    // 10. 绘制 Stockfish 暖金提示箭头（320ms 平滑延伸）
+    if (this.hintMove) {
+      let hintProg = 1.0;
+      if (this.hintStartMs > 0) {
+        hintProg = this.easeOutVelvet((now - this.hintStartMs) / this.HINT_DURATION_MS);
+      }
+      this.drawHintArrow(this.hintMove, cell, hintProg);
+    }
+
+    // 11. 绘制合法目标点与可吃子光环（随选子柔和绽放）
+    this.drawLegalMoveHints(cell, selProgress);
+  }
+
+  private drawFlyingPiece(
+    flight: ActivePieceFlight,
+    easedProgress: number,
+    cell: number,
+    isFaceToFace: boolean,
+    pieceScale: number,
+    liftOffsetY: number,
+    shadowOffsetY: number,
+    shadowAlpha: number
+  ): void {
+    const fromV = this.toVisual(flight.fromRow, flight.fromCol);
+    const toV = this.toVisual(flight.toRow, flight.toCol);
+    const x1 = fromV.col * cell + cell / 2;
+    const y1 = fromV.row * cell + cell / 2;
+    const x2 = toV.col * cell + cell / 2;
+    const y2 = toV.row * cell + cell / 2;
+
+    const curX = x1 + (x2 - x1) * easedProgress;
+    const curY = y1 + (y2 - y1) * easedProgress;
+    const rot = isFaceToFace && flight.piece.color === 'b';
+
+    this.drawPiece(
+      flight.piece.kind,
+      flight.piece.color,
+      curX,
+      curY + liftOffsetY,
+      cell,
+      rot,
+      pieceScale,
+      shadowOffsetY,
+      shadowAlpha,
+      1.0
+    );
   }
 
   private toVisual(row: number, col: number): SquareCoord {
@@ -196,7 +616,14 @@ export struct ChessBoardCanvas {
     };
   }
 
-  private drawSquareHighlight(row: number, col: number, cell: number, fill: string, drawRim: boolean): void {
+  private drawSquareHighlight(
+    row: number,
+    col: number,
+    cell: number,
+    fill: string,
+    drawRim: boolean,
+    alphaScale: number
+  ): void {
     const v = this.toVisual(row, col);
     const x = v.col * cell;
     const y = v.row * cell;
@@ -205,7 +632,7 @@ export struct ChessBoardCanvas {
     ctx.fillRect(x, y, cell, cell);
 
     if (drawRim) {
-      ctx.strokeStyle = 'rgba(228, 192, 99, 0.52)';
+      ctx.strokeStyle = `rgba(228, 192, 99, ${(0.52 * alphaScale).toFixed(3)})`;
       ctx.lineWidth = 1.2;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
@@ -237,9 +664,11 @@ export struct ChessBoardCanvas {
     }
   }
 
-  private drawLegalMoveHints(cell: number): void {
+  private drawLegalMoveHints(cell: number, bloomProgress: number): void {
     const ctx = this.ctx;
     const seen = new Set<string>();
+    const scaleFactor = 0.45 + 0.55 * bloomProgress;
+
     for (const move of this.legalTargets) {
       const key = `${move.toRow}_${move.toCol}`;
       if (seen.has(key)) {
@@ -254,38 +683,43 @@ export struct ChessBoardCanvas {
       const cy = y + cell / 2;
 
       if (move.captured) {
-        // 可吃子格：精致暖金圆环
         ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2);
-        ctx.strokeStyle = AtelierPalette.WARM_GOLD;
+        ctx.arc(cx, cy, cell * 0.42 * scaleFactor, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(228, 192, 99, ${(0.92 * bloomProgress).toFixed(3)})`;
         ctx.lineWidth = 2.4;
         ctx.stroke();
       } else {
-        // 合法空格：柔和暖金光点
         ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.135, 0, Math.PI * 2);
-        ctx.fillStyle = AtelierPalette.BOARD_LEGAL_DOT;
+        ctx.arc(cx, cy, cell * 0.135 * scaleFactor, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(228, 192, 99, ${(0.86 * bloomProgress).toFixed(3)})`;
         ctx.fill();
       }
     }
   }
 
-  private drawHintArrow(move: ChessMove, cell: number): void {
+  private drawHintArrow(move: ChessMove, cell: number, drawProgress: number): void {
+    if (drawProgress <= 0.04) {
+      return;
+    }
     const ctx = this.ctx;
     const fromV = this.toVisual(move.fromRow, move.fromCol);
     const toV = this.toVisual(move.toRow, move.toCol);
     const x1 = fromV.col * cell + cell / 2;
     const y1 = fromV.row * cell + cell / 2;
-    const x2 = toV.col * cell + cell / 2;
-    const y2 = toV.row * cell + cell / 2;
+    const fullX2 = toV.col * cell + cell / 2;
+    const fullY2 = toV.row * cell + cell / 2;
 
-    const angle = Math.atan2(y2 - y1, x2 - x1);
-    const headLen = cell * 0.34;
+    const angle = Math.atan2(fullY2 - y1, fullX2 - x1);
+    const headLen = cell * 0.34 * Math.min(1.0, drawProgress * 1.4);
     const shorten = cell * 0.12;
-    const ex = x2 - Math.cos(angle) * shorten;
-    const ey = y2 - Math.sin(angle) * shorten;
+    const targetEx = fullX2 - Math.cos(angle) * shorten;
+    const targetEy = fullY2 - Math.sin(angle) * shorten;
+
+    const ex = x1 + (targetEx - x1) * drawProgress;
+    const ey = y1 + (targetEy - y1) * drawProgress;
 
     ctx.save();
+    ctx.globalAlpha = Math.min(1.0, 0.25 + 0.75 * drawProgress);
     ctx.strokeStyle = AtelierPalette.BOARD_HINT_ARROW;
     ctx.fillStyle = AtelierPalette.WARM_GOLD;
     ctx.lineWidth = cell * 0.12;
@@ -293,7 +727,7 @@ export struct ChessBoardCanvas {
 
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.lineTo(ex - Math.cos(angle) * headLen * 0.62, ey - Math.sin(angle) * headLen * 0.62);
+    ctx.lineTo(ex - Math.cos(angle) * headLen * 0.58, ey - Math.sin(angle) * headLen * 0.58);
     ctx.stroke();
 
     ctx.beginPath();
@@ -317,25 +751,31 @@ export struct ChessBoardCanvas {
     cx: number,
     cy: number,
     cell: number,
-    rotate180: boolean
+    rotate180: boolean,
+    pieceScale: number,
+    shadowOffsetY: number,
+    shadowAlpha: number,
+    pieceAlpha: number
   ): void {
     const ctx = this.ctx;
-    const scale = cell / 100.0;
+    const scale = (cell / 100.0) * pieceScale;
 
-    // 1. 柔和电影投影
+    // 1. 柔和动态电影投影（抬起时下沉分离，落盘时自然收紧）
     ctx.save();
-    ctx.translate(cx, cy + 2.4);
+    ctx.globalAlpha = pieceAlpha;
+    ctx.translate(cx, cy + shadowOffsetY);
     if (rotate180) {
       ctx.rotate(Math.PI);
     }
     ctx.scale(scale, scale);
     this.tracePiecePath(ctx, kind);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+    ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
     ctx.fill();
     ctx.restore();
 
     // 2. 棋子本体与轮廓
     ctx.save();
+    ctx.globalAlpha = pieceAlpha;
     ctx.translate(cx, cy);
     if (rotate180) {
       ctx.rotate(Math.PI);

@@ -65,6 +65,7 @@ struct Index {
   // 棋局核心状态
   private engine: ChessEngine = new ChessEngine();
   @State private boardVersion: number = 0;
+  @State private moveAnimSeq: number = 0;
   @State private boardMatrix: (Piece | undefined)[][] = [];
   @State private currentTurn: PieceColor = 'w';
   @State private moveNumber: number = 1;
@@ -195,11 +196,12 @@ struct Index {
     this.evalDepth = 0;
 
     this.boardFlipped = (mode === 'ai' && this.humanColor === 'b');
+    this.moveAnimSeq = 0;
     this.currentScreen = 'game';
     this.syncFromEngine();
 
     if (mode === 'ai' && this.humanColor === 'b') {
-      this.triggerAiMove();
+      this.triggerAiMove(360);
     }
   }
 
@@ -270,35 +272,53 @@ struct Index {
     this.legalTargets = [];
     this.hintMove = undefined;
     this.engine.makeMove(move);
+    this.moveAnimSeq++;
     this.syncFromEngine();
 
     if (this.gameMode === 'ai' && !this.engine.isGameOver() && this.engine.getTurn() !== this.humanColor) {
-      this.triggerAiMove();
+      // 保留自然呼吸节拍，确保己方棋子完成 380ms 丝滑落盘后，AI 棋子再从容起手滑行
+      this.triggerAiMove(480);
     }
   }
 
-  private triggerAiMove(): void {
+  private triggerAiMove(minDelayMs: number = 420): void {
     const token = ++this.searchToken;
     const fen = this.engine.toFen();
     const preset = this.getCurrentPreset();
+    const requestStartMs = Date.now();
     this.isAiThinking = true;
 
     stockfishService.findBestMove(fen, preset).then((res) => {
       if (token !== this.searchToken) {
         return;
       }
-      this.isAiThinking = false;
-      if (!res.ok || res.bestMoveUci.length < 4) {
-        return;
-      }
-      this.evalLabel = res.evalLabel;
-      this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
-      this.evalDepth = res.depth;
+      const elapsedMs = Date.now() - requestStartMs;
+      const waitMs = Math.max(0, minDelayMs - elapsedMs);
 
-      const legalMove = this.engine.findLegalMoveByUci(res.bestMoveUci);
-      if (legalMove) {
-        this.engine.makeMove(legalMove);
-        this.syncFromEngine();
+      const applyAiResult = () => {
+        if (token !== this.searchToken) {
+          return;
+        }
+        this.isAiThinking = false;
+        if (!res.ok || res.bestMoveUci.length < 4) {
+          return;
+        }
+        this.evalLabel = res.evalLabel;
+        this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
+        this.evalDepth = res.depth;
+
+        const legalMove = this.engine.findLegalMoveByUci(res.bestMoveUci);
+        if (legalMove) {
+          this.engine.makeMove(legalMove);
+          this.moveAnimSeq++;
+          this.syncFromEngine();
+        }
+      };
+
+      if (waitMs > 0) {
+        setTimeout(applyAiResult, waitMs);
+      } else {
+        applyAiResult();
       }
     });
   }
@@ -342,6 +362,7 @@ struct Index {
     this.hintMove = undefined;
     this.pendingPromotionMoves = [];
     this.showResultSheet = false;
+    this.moveAnimSeq = 0;
 
     if (this.gameMode === 'ai') {
       this.engine.undoMove();
@@ -350,7 +371,7 @@ struct Index {
       }
       this.syncFromEngine();
       if (this.engine.getTurn() !== this.humanColor && !this.engine.isGameOver()) {
-        this.triggerAiMove();
+        this.triggerAiMove(320);
       }
     } else {
       this.engine.undoMove();
@@ -491,9 +512,25 @@ struct Index {
       CinematicBackdrop({ variant: this.currentScreen })
 
       if (this.currentScreen === 'home') {
-        this.CinematicHomeView()
+        Column() {
+          this.CinematicHomeView()
+        }
+        .width('100%')
+        .height('100%')
+        .transition(
+          TransitionEffect.OPACITY.animation({ duration: 300, curve: Curve.EaseInOut })
+        )
       } else {
-        this.CinematicArenaView()
+        Column() {
+          this.CinematicArenaView()
+        }
+        .width('100%')
+        .height('100%')
+        .transition(
+          TransitionEffect.OPACITY
+            .combine(TransitionEffect.scale({ x: 0.985, y: 0.985 }))
+            .animation({ duration: 340, curve: Curve.EaseOut })
+        )
       }
 
       if (this.pendingPromotionMoves.length > 0) {
@@ -833,6 +870,7 @@ struct Index {
       // 4. 悬空圆角电影棋盘
       ChessBoardCanvas({
         boardVersion: this.boardVersion,
+        moveAnimSeq: this.moveAnimSeq,
         boardSize: this.boardSizeVp,
         boardFlipped: this.boardFlipped,
         gameMode: this.gameMode,
@@ -990,6 +1028,7 @@ struct Index {
     .rotate({
       angle: (isTopStrip && this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face') ? 180 : 0
     })
+    .animation({ duration: 360, curve: Curve.EaseInOut })
   }
 
   // =========================================================================

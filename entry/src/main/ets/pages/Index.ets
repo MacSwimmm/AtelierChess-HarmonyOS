@@ -534,7 +534,7 @@ struct Index {
     Column() {
       // 顶部留白与银幕场景编号
       Column({ space: 12 }) {
-        Text('SCENE 01  ·  HARMONYOS NEXT')
+        Text('SCENE 01')
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(AtelierPalette.WARM_GOLD)
@@ -547,10 +547,11 @@ struct Index {
           .lineHeight(52)
           .letterSpacing(-1.2)
 
-        Text('静谧暗场与液态光感下的纯粹对弈')
+        Text('纯粹对弈')
           .fontSize(14)
           .fontWeight(FontWeight.Regular)
           .fontColor(AtelierPalette.SILVER)
+          .letterSpacing(2.0)
           .margin({ top: 4 })
       }
       .width('100%')

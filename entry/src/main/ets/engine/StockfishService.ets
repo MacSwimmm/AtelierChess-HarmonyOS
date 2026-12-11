@@ -1,0 +1,138 @@
+/**
+ * Stockfish 11 原生 NAPI 服务封装
+ * 负责异步调用 C++ Stockfish 引擎，返回最佳着法与实时局面评估值。
+ */
+import stockfishNapi, { StockfishMoveResult } from 'libstockfish_napi.so';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AiDifficultyPreset } from './ChessTypes';
+
+const LOG_DOMAIN = 0x3201;
+const LOG_TAG = 'StockfishService';
+
+export interface EngineAnalysisResult {
+  bestMoveUci: string;
+  evalLabel: string;
+  evalWhiteAdvantageRatio: number; // 0.0 (黑方必胜) ~ 0.5 (均势) ~ 1.0 (白方必胜)
+  depth: number;
+  ok: boolean;
+  error: string;
+}
+
+class StockfishServiceImpl {
+  private initialized: boolean = false;
+  private versionLabel: string = 'Stockfish 11';
+
+  public ensureInitialized(): boolean {
+    if (this.initialized) {
+      return true;
+    }
+    try {
+      this.initialized = stockfishNapi.initEngine();
+      this.versionLabel = stockfishNapi.getEngineVersion();
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'Native engine ready: %{public}s', this.versionLabel);
+      return this.initialized;
+    } catch (err) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to initialize native Stockfish: %{public}s', JSON.stringify(err));
+      return false;
+    }
+  }
+
+  public getVersion(): string {
+    return this.versionLabel;
+  }
+
+  public startNewGame(): void {
+    try {
+      stockfishNapi.newGame();
+    } catch (err) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'newGame failed: %{public}s', JSON.stringify(err));
+    }
+  }
+
+  public stopSearch(): void {
+    try {
+      stockfishNapi.stopSearch();
+    } catch (_err) {
+      // 忽略未启动状态下的中止调用
+    }
+  }
+
+  public async findBestMove(fen: string, preset: AiDifficultyPreset): Promise<EngineAnalysisResult> {
+    this.ensureInitialized();
+    try {
+      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(
+        fen,
+        preset.skillLevel,
+        preset.moveTimeMs,
+        preset.searchDepth
+      );
+      return this.formatResult(raw);
+    } catch (err) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'getBestMoveAsync error: %{public}s', JSON.stringify(err));
+      return {
+        bestMoveUci: '',
+        evalLabel: '0.0',
+        evalWhiteAdvantageRatio: 0.5,
+        depth: 0,
+        ok: false,
+        error: '引擎计算异常'
+      };
+    }
+  }
+
+  public async findHintMove(fen: string): Promise<EngineAnalysisResult> {
+    this.ensureInitialized();
+    try {
+      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 18, 450, 12);
+      return this.formatResult(raw);
+    } catch (_err) {
+      return {
+        bestMoveUci: '',
+        evalLabel: '0.0',
+        evalWhiteAdvantageRatio: 0.5,
+        depth: 0,
+        ok: false,
+        error: '提示计算失败'
+      };
+    }
+  }
+
+  private formatResult(raw: StockfishMoveResult): EngineAnalysisResult {
+    if (!raw.ok) {
+      return {
+        bestMoveUci: '',
+        evalLabel: '0.0',
+        evalWhiteAdvantageRatio: 0.5,
+        depth: raw.depth,
+        ok: false,
+        error: raw.error
+      };
+    }
+
+    let label = '0.0';
+    let ratio = 0.5;
+    if (raw.isMate) {
+      const sign = raw.mateIn >= 0 ? '+' : '-';
+      label = `${sign}M${Math.abs(raw.mateIn)}`;
+      ratio = raw.mateIn >= 0 ? 0.96 : 0.04;
+    } else {
+      const pawns = raw.evalCp / 100.0;
+      const sign = pawns > 0.05 ? '+' : '';
+      label = `${sign}${pawns.toFixed(1)}`;
+      // Sigmoid 映射，将厘兵优势平滑转换为胜势条比例
+      const clamped = Math.max(-1000, Math.min(1000, raw.evalCp));
+      ratio = 1.0 / (1.0 + Math.exp(-clamped / 320.0));
+    }
+
+    return {
+      bestMoveUci: raw.bestMove,
+      evalLabel: label,
+      evalWhiteAdvantageRatio: ratio,
+      depth: raw.depth,
+      ok: true,
+      error: ''
+    };
+  }
+}
+
+export const stockfishService = new StockfishServiceImpl();

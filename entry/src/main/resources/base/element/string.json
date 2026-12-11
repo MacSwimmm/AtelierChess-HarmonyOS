@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Atelier Chess 格弈国际象棋模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Atelier Chess 原生鸿蒙国际象棋"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "格弈 Chess"
+    }
+  ]
+}

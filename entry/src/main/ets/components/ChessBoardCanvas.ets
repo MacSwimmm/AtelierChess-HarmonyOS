@@ -17,7 +17,12 @@ import {
   SquareCoord,
   TabletopOrientation
 } from '../engine/ChessTypes';
-import { AtelierMetrics, AtelierPalette } from '../model/AtelierTheme';
+import {
+  AtelierMetrics,
+  AtelierThemeColors,
+  getAtelierTheme,
+  ThemeMode
+} from '../model/AtelierTheme';
 
 @Component
 export struct ChessBoardCanvas {
@@ -31,10 +36,15 @@ export struct ChessBoardCanvas {
   @Prop @Watch('onPropsChanged') hintMove: ChessMove | undefined = undefined;
   @Prop @Watch('onPropsChanged') checkedKingSquare: SquareCoord | undefined = undefined;
   @Prop @Watch('onPropsChanged') boardMatrix: (Piece | undefined)[][] = [];
+  @Prop @Watch('onPropsChanged') themeMode: ThemeMode = 'light';
   @Prop @Watch('onPropsChanged') moveAnimSeq: number = 0;
   @Prop @Watch('onPropsChanged') boardVersion: number = 0;
 
   onSquareTap: (row: number, col: number) => void = () => {};
+
+  private t(): AtelierThemeColors {
+    return getAtelierTheme(this.themeMode);
+  }
 
   // 底层静态棋盘 Canvas
   private baseSettings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -356,13 +366,13 @@ export struct ChessBoardCanvas {
           this.onSquareTap(boardRow, boardCol);
         })
 
-      // 2. 落盘蔚蓝微光涟漪（原生 GPU 合成缩放与透明度）
+      // 2. 落盘主色微光涟漪（原生 GPU 合成缩放与透明度）
       Stack({ alignContent: Alignment.Center }) {
         Circle()
           .width(this.getCellSize() * 0.78)
           .height(this.getCellSize() * 0.78)
           .fill(Color.Transparent)
-          .stroke(AtelierPalette.AZURE)
+          .stroke(this.t().accent)
           .strokeWidth(2.0)
       }
       .width(this.getCellSize())
@@ -411,19 +421,19 @@ export struct ChessBoardCanvas {
     .height(this.boardSize)
     .borderRadius(AtelierMetrics.BOARD_RADIUS)
     .clip(true)
-    .backgroundColor(AtelierPalette.SURFACE_PURE)
+    .backgroundColor(this.t().boardFrameBg)
     .border({
       width: { top: 1.4, bottom: 1.0, left: 1.0, right: 1.0 },
       color: {
-        top: 'rgba(255, 255, 255, 0.96)',
-        bottom: 'rgba(30, 110, 235, 0.22)',
-        left: 'rgba(255, 255, 255, 0.80)',
-        right: 'rgba(255, 255, 255, 0.80)'
+        top: this.t().boardRimTop,
+        bottom: this.t().boardRimBottom,
+        left: this.t().boardRimSide,
+        right: this.t().boardRimSide
       }
     })
     .shadow({
-      radius: 36,
-      color: 'rgba(15, 52, 108, 0.16)',
+      radius: 38,
+      color: this.t().boardShadow,
       offsetX: 0,
       offsetY: 16
     })
@@ -438,21 +448,22 @@ export struct ChessBoardCanvas {
     const ctx = this.baseCtx;
     ctx.clearRect(0, 0, size, size);
 
+    const theme = this.t();
     // 1. 64 棋格底色
     for (let vr = 0; vr < 8; vr++) {
       for (let vc = 0; vc < 8; vc++) {
         const br = this.boardFlipped ? 7 - vr : vr;
         const bc = this.boardFlipped ? 7 - vc : vc;
         const isLight = (br + bc) % 2 === 0;
-        ctx.fillStyle = isLight ? AtelierPalette.BOARD_LIGHT : AtelierPalette.BOARD_DARK;
+        ctx.fillStyle = isLight ? theme.boardLight : theme.boardDark;
         ctx.fillRect(vc * cell, vr * cell, cell + 0.5, cell + 0.5);
       }
     }
 
-    // 2. 上一步落子暖金柔光轨迹
+    // 2. 上一步落子柔光轨迹
     if (this.lastMove) {
-      this.drawSquareHighlight(this.lastMove.fromRow, this.lastMove.fromCol, cell, AtelierPalette.BOARD_LAST_FROM, false);
-      this.drawSquareHighlight(this.lastMove.toRow, this.lastMove.toCol, cell, AtelierPalette.BOARD_LAST_TO, true);
+      this.drawSquareHighlight(this.lastMove.fromRow, this.lastMove.fromCol, cell, theme.boardLastFrom, false);
+      this.drawSquareHighlight(this.lastMove.toRow, this.lastMove.toCol, cell, theme.boardLastTo, true);
     }
 
     // 3. 选中棋格高亮
@@ -460,9 +471,9 @@ export struct ChessBoardCanvas {
       const sv = this.toVisual(this.selectedSquare.row, this.selectedSquare.col);
       const x = sv.col * cell;
       const y = sv.row * cell;
-      ctx.fillStyle = AtelierPalette.BOARD_SELECTED;
+      ctx.fillStyle = theme.boardSelected;
       ctx.fillRect(x, y, cell, cell);
-      ctx.strokeStyle = AtelierPalette.AZURE;
+      ctx.strokeStyle = theme.accent;
       ctx.lineWidth = 1.8;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
@@ -479,7 +490,7 @@ export struct ChessBoardCanvas {
       grad.addColorStop(1, 'rgba(224, 90, 90, 0.06)');
       ctx.fillStyle = grad;
       ctx.fillRect(x, y, cell, cell);
-      ctx.strokeStyle = AtelierPalette.CHECK_STAMP;
+      ctx.strokeStyle = theme.checkStamp;
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
@@ -520,8 +531,8 @@ export struct ChessBoardCanvas {
           cell,
           rot,
           isSel ? 1.08 : 1.0,
-          isSel ? 5.6 : 2.2,
-          isSel ? 0.22 : 0.18
+          isSel ? 5.6 : 2.3,
+          isSel ? Math.max(0.16, theme.pieceShadowBaseAlpha - 0.06) : theme.pieceShadowBaseAlpha
         );
       }
     }
@@ -550,7 +561,7 @@ export struct ChessBoardCanvas {
     ctx.fillStyle = fill;
     ctx.fillRect(x, y, cell, cell);
     if (drawRim) {
-      ctx.strokeStyle = 'rgba(30, 110, 235, 0.56)';
+      ctx.strokeStyle = this.t().boardLastRim;
       ctx.lineWidth = 1.3;
       ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
@@ -558,6 +569,7 @@ export struct ChessBoardCanvas {
 
   private drawCoordinates(cell: number): void {
     const ctx = this.baseCtx;
+    const theme = this.t();
     const fontSize = Math.max(8, Math.round(cell * 0.20));
     ctx.font = `500 ${fontSize}vp sans-serif`;
 
@@ -565,7 +577,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 7 - vr : vr;
       const bc = this.boardFlipped ? 7 : 0;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? 'rgba(20, 82, 184, 0.52)' : 'rgba(15, 36, 61, 0.56)';
+      ctx.fillStyle = isLight ? theme.coordOnLight : theme.coordOnDark;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(RANKS[br], 3.5, vr * cell + 3);
@@ -575,7 +587,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 0 : 7;
       const bc = this.boardFlipped ? 7 - vc : vc;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? 'rgba(20, 82, 184, 0.52)' : 'rgba(15, 36, 61, 0.56)';
+      ctx.fillStyle = isLight ? theme.coordOnLight : theme.coordOnDark;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
       ctx.fillText(FILES[bc], (vc + 1) * cell - 3.5, 8 * cell - 2.5);
@@ -584,6 +596,7 @@ export struct ChessBoardCanvas {
 
   private drawLegalMoveHints(cell: number): void {
     const ctx = this.baseCtx;
+    const theme = this.t();
     const seen = new Set<string>();
     for (const move of this.legalTargets) {
       const key = `${move.toRow}_${move.toCol}`;
@@ -599,13 +612,13 @@ export struct ChessBoardCanvas {
       if (move.captured) {
         ctx.beginPath();
         ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2);
-        ctx.strokeStyle = AtelierPalette.AZURE;
+        ctx.strokeStyle = theme.accent;
         ctx.lineWidth = 2.4;
         ctx.stroke();
       } else {
         ctx.beginPath();
         ctx.arc(cx, cy, cell * 0.135, 0, Math.PI * 2);
-        ctx.fillStyle = AtelierPalette.BOARD_LEGAL_DOT;
+        ctx.fillStyle = theme.boardLegalDot;
         ctx.fill();
       }
     }
@@ -613,6 +626,7 @@ export struct ChessBoardCanvas {
 
   private drawHintArrow(move: ChessMove, cell: number): void {
     const ctx = this.baseCtx;
+    const theme = this.t();
     const fromV = this.toVisual(move.fromRow, move.fromCol);
     const toV = this.toVisual(move.toRow, move.toCol);
     const x1 = fromV.col * cell + cell / 2;
@@ -627,8 +641,8 @@ export struct ChessBoardCanvas {
     const ey = y2 - Math.sin(angle) * shorten;
 
     ctx.save();
-    ctx.strokeStyle = AtelierPalette.BOARD_HINT_ARROW;
-    ctx.fillStyle = AtelierPalette.AZURE_DEEP;
+    ctx.strokeStyle = theme.boardHintArrow;
+    ctx.fillStyle = theme.boardHintHead;
     ctx.lineWidth = cell * 0.12;
     ctx.lineCap = 'round';
 
@@ -664,9 +678,10 @@ export struct ChessBoardCanvas {
     shadowOffsetY: number,
     shadowAlpha: number
   ): void {
+    const theme = this.t();
     const scale = (cell / 100.0) * pieceScale;
 
-    // 1. 柔和冷蓝投影
+    // 1. 柔和主题投影
     ctx.save();
     ctx.translate(cx, cy + shadowOffsetY);
     if (rotate180) {
@@ -674,7 +689,7 @@ export struct ChessBoardCanvas {
     }
     ctx.scale(scale, scale);
     this.tracePiecePath(ctx, kind);
-    ctx.fillStyle = `rgba(15, 36, 61, ${shadowAlpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(${theme.pieceShadowRgb}, ${shadowAlpha.toFixed(3)})`;
     ctx.fill();
     ctx.restore();
 
@@ -686,9 +701,9 @@ export struct ChessBoardCanvas {
     }
     ctx.scale(scale, scale);
 
-    const fill = color === 'w' ? AtelierPalette.PIECE_WHITE_FILL : AtelierPalette.PIECE_BLACK_FILL;
-    const stroke = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_RIM;
-    const accent = color === 'w' ? AtelierPalette.PIECE_WHITE_ACCENT : AtelierPalette.PIECE_BLACK_ACCENT;
+    const fill = color === 'w' ? theme.pieceWhiteFill : theme.pieceBlackFill;
+    const stroke = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackRim;
+    const accent = color === 'w' ? theme.pieceWhiteAccent : theme.pieceBlackAccent;
 
     this.tracePiecePath(ctx, kind);
     ctx.fillStyle = fill;
@@ -809,6 +824,7 @@ export struct ChessBoardCanvas {
     color: PieceColor,
     accent: string
   ): void {
+    const theme = this.t();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -822,7 +838,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(15, -9);
       ctx.stroke();
     } else if (kind === 'b') {
-      ctx.strokeStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_ACCENT;
+      ctx.strokeStyle = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackCrown;
       ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(-5, -14);
@@ -835,7 +851,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(11, 14);
       ctx.stroke();
     } else if (kind === 'n') {
-      ctx.fillStyle = color === 'w' ? AtelierPalette.PIECE_WHITE_STROKE : AtelierPalette.PIECE_BLACK_ACCENT;
+      ctx.fillStyle = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackCrown;
       ctx.beginPath();
       ctx.arc(-9, -11, 2.8, 0, Math.PI * 2);
       ctx.fill();
@@ -846,7 +862,7 @@ export struct ChessBoardCanvas {
       ctx.quadraticCurveTo(15, -4, 9, 15);
       ctx.stroke();
     } else if (kind === 'q') {
-      ctx.fillStyle = color === 'w' ? AtelierPalette.AZURE : AtelierPalette.PIECE_BLACK_ACCENT;
+      ctx.fillStyle = color === 'w' ? theme.pieceWhiteCrown : theme.pieceBlackCrown;
       const crownTips: number[][] = [[-31, -21], [-13, -30], [0, -35], [13, -30], [31, -21]];
       for (const pt of crownTips) {
         ctx.beginPath();
@@ -860,7 +876,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(16, 17);
       ctx.stroke();
     } else if (kind === 'k') {
-      ctx.strokeStyle = color === 'w' ? accent : AtelierPalette.PIECE_BLACK_ACCENT;
+      ctx.strokeStyle = color === 'w' ? accent : theme.pieceBlackCrown;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(0, -8);

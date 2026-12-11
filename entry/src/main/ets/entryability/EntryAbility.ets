@@ -1,6 +1,6 @@
 /**
  * Atelier Chess 应用主 Ability
- * 启用全屏沉浸式布局，设置深海墨色状态栏文字，并读取上下安全区高度写入 AppStorage。
+ * 支持「晴澜浅色 / 影金暗色」双主题实时联动系统状态栏文字颜色与全屏安全区。
  */
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -9,6 +9,8 @@ import { window } from '@kit.ArkUI';
 const DOMAIN = 0x3200;
 
 export default class EntryAbility extends UIAbility {
+  private mainWindowRef: window.Window | undefined = undefined;
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
@@ -25,13 +27,15 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.getMainWindow((winErr, mainWindow) => {
       if (!winErr.code && mainWindow) {
+        this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          mainWindow.setWindowSystemBarProperties({
-            statusBarColor: '#00000000',
-            statusBarContentColor: '#0F243D',
-            navigationBarColor: '#00000000',
-            navigationBarContentColor: '#0F243D'
+          // 初始进入晴澜首页（顶部为清澈蔚蓝天空），状态栏使用洁净亮白文字
+          this.applyStatusBarContentColor('#FFFFFF');
+
+          // 将状态栏颜色切换能力挂载至 AppStorage，供页面切换深浅主题/页面时实时联动
+          AppStorage.setOrCreate<(contentColor: string) => void>('updateStatusBarColor', (color: string) => {
+            this.applyStatusBarContentColor(color);
           });
 
           const sysArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
@@ -61,7 +65,24 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
+  private applyStatusBarContentColor(contentColor: string): void {
+    if (!this.mainWindowRef) {
+      return;
+    }
+    try {
+      this.mainWindowRef.setWindowSystemBarProperties({
+        statusBarColor: '#00000000',
+        statusBarContentColor: contentColor,
+        navigationBarColor: '#00000000',
+        navigationBarContentColor: contentColor
+      });
+    } catch (_err) {
+      // 忽略系统窗口属性切换异常
+    }
+  }
+
   onWindowStageDestroy(): void {
+    this.mainWindowRef = undefined;
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onWindowStageDestroy');
   }
 

@@ -126,7 +126,7 @@ struct Index {
   private getCardGlassMaterial(): uiMaterial.ImmersiveMaterial | undefined {
     const theme = this.t();
     return buildHarmonyLiquidGlass(
-      uiMaterial.ImmersiveStyle.THIN,
+      uiMaterial.ImmersiveStyle.ULTRA_THIN,
       theme.glassClearFill,
       theme.glassLightFeedback,
       false
@@ -136,7 +136,7 @@ struct Index {
   private getSheetGlassMaterial(): uiMaterial.ImmersiveMaterial | undefined {
     const theme = this.t();
     return buildHarmonyLiquidGlass(
-      uiMaterial.ImmersiveStyle.REGULAR,
+      uiMaterial.ImmersiveStyle.THIN,
       theme.glassSheetFill,
       theme.glassLightFeedback,
       false
@@ -669,12 +669,12 @@ struct Index {
         .padding({ left: 13, right: 14 })
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 26,
-          saturation: 1.8,
-          brightness: this.themeMode === 'light' ? 1.08 : 1.12,
+          radius: 14,
+          saturation: 2.15,
+          brightness: this.themeMode === 'light' ? 1.04 : 1.14,
           color: this.themeMode === 'light'
-            ? (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.22)')
-            : (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.08)')
+            ? (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.14)')
+            : (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)')
         })
         .border({
           width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
@@ -714,7 +714,7 @@ struct Index {
           .letterSpacing(-1.2)
           .textShadow(
             this.themeMode === 'light'
-              ? { radius: 14, color: 'rgba(18, 72, 160, 0.28)', offsetX: 0, offsetY: 3 }
+              ? { radius: 16, color: 'rgba(38, 102, 184, 0.22)', offsetX: 0, offsetY: 3 }
               : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
           )
 
@@ -773,9 +773,9 @@ struct Index {
           .padding({ left: 18, right: 18, top: 14, bottom: 14 })
           .borderRadius(22)
           .backgroundEffect({
-            radius: 30,
-            saturation: 1.95,
-            brightness: this.t().isDark ? 1.12 : 1.06,
+            radius: 15,
+            saturation: 2.25,
+            brightness: this.t().isDark ? 1.14 : 1.03,
             color: this.t().glassClearFill
           })
           .systemMaterial(this.getCardGlassMaterial())
@@ -783,7 +783,7 @@ struct Index {
             angle: 180,
             colors: [
               [this.t().glassGradTop, 0.0],
-              [this.t().glassGradMid, 0.44],
+              [this.t().glassGradMid, 0.34],
               [this.t().glassGradBottom, 1.0]
             ]
           })
@@ -871,9 +871,9 @@ struct Index {
         .height(40)
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 26,
-          saturation: 1.7,
-          brightness: this.t().isDark ? 1.12 : 1.05,
+          radius: 14,
+          saturation: 2.1,
+          brightness: this.t().isDark ? 1.14 : 1.03,
           color: this.backBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
         })
         .border({
@@ -935,9 +935,9 @@ struct Index {
         .padding({ left: 12, right: 12 })
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 26,
-          saturation: 1.7,
-          brightness: this.t().isDark ? 1.12 : 1.05,
+          radius: 14,
+          saturation: 2.1,
+          brightness: this.t().isDark ? 1.14 : 1.03,
           color: this.t().glassClearFill
         })
         .border({
@@ -1197,9 +1197,9 @@ struct Index {
         .padding(22)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 38,
-          saturation: 1.9,
-          brightness: this.t().isDark ? 1.15 : 1.06,
+          radius: 24,
+          saturation: 2.1,
+          brightness: this.t().isDark ? 1.14 : 1.03,
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())
@@ -1425,17 +1425,17 @@ struct Index {
         .padding({ left: 22, right: 22, top: 14, bottom: 24 })
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 40,
-          saturation: 1.9,
-          brightness: this.t().isDark ? 1.15 : 1.06,
+          radius: 24,
+          saturation: 2.1,
+          brightness: this.t().isDark ? 1.14 : 1.03,
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())
         .linearGradient({
           angle: 180,
           colors: this.t().isDark
-            ? [['rgba(255, 255, 255, 0.14)', 0.0], ['rgba(255, 255, 255, 0.03)', 0.35], ['rgba(20, 24, 33, 0.08)', 1.0]]
-            : [['rgba(255, 255, 255, 0.74)', 0.0], ['rgba(244, 249, 255, 0.36)', 0.45], ['rgba(216, 236, 255, 0.44)', 1.0]]
+            ? [['rgba(255, 255, 255, 0.11)', 0.0], ['rgba(255, 255, 255, 0.02)', 0.32], ['rgba(18, 23, 34, 0.06)', 1.0]]
+            : [['rgba(255, 255, 255, 0.36)', 0.0], ['rgba(248, 252, 255, 0.08)', 0.38], ['rgba(224, 242, 255, 0.16)', 1.0]]
         })
         .border({
           width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
@@ -1533,9 +1533,9 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 40,
-          saturation: 1.9,
-          brightness: this.t().isDark ? 1.15 : 1.06,
+          radius: 24,
+          saturation: 2.1,
+          brightness: this.t().isDark ? 1.14 : 1.03,
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())

@@ -72,20 +72,20 @@ export struct CinematicBackdrop {
       ];
     }
     if (this.variant === 'home') {
-      // 晴澜首页：还原锁屏灵感——清澈晴空蔚蓝 → 冰青柔蓝 → 珍珠雾白
+      // 晴澜首页：更淡雅清透的天青晨蓝 → 冰雾粉蓝 → 珍珠水白
       return [
-        ['#2678D4', 0.0],
-        ['#4B9BE6', 0.34],
-        ['#7CB4EB', 0.64],
-        ['#DCEBFA', 1.0]
+        ['#6AAEF0', 0.0],
+        ['#95CAF8', 0.32],
+        ['#C8E4FD', 0.66],
+        ['#F2F8FF', 1.0]
       ];
     }
-    // 晴澜对弈舞台：上方通透天青晨雾（保证棋盘零视觉干扰），下方渐深为蔚蓝海洋丝带承托液态玻璃
+    // 晴澜对弈舞台：清透冰雾浅蓝白，柔和承托棋盘与底部液态玻璃
     return [
-      ['#D8EBFC', 0.0],
-      ['#F2F8FF', 0.36],
-      ['#E6F2FD', 0.72],
-      ['#BDD9F7', 1.0]
+      ['#EAF4FF', 0.0],
+      ['#F8FCFF', 0.38],
+      ['#F1F8FF', 0.74],
+      ['#D8ECFD', 1.0]
     ];
   }
 
@@ -101,11 +101,11 @@ export struct CinematicBackdrop {
         })
         .animation({ duration: 420, curve: Curve.EaseInOut })
 
-      // 1. 远景丝绸大浪层（9.2 秒缓慢起伏，蔚蓝/柔紫丝浪 或 深海蓝金极光）
+      // 1. 远景丝绸大浪层（画布延伸至视口下方 116%，彻底避免向上浮动时底部露平边）
       Canvas(this.wave1Ctx)
-        .width('136%')
-        .height('72%')
-        .position({ x: '-18%', y: this.variant === 'home' ? '26%' : '42%' })
+        .width('144%')
+        .height('92%')
+        .position({ x: '-22%', y: this.variant === 'home' ? '24%' : '40%' })
         .translate({
           x: this.wavePhase1 ? 26 : -26,
           y: this.wavePhase1 ? -14 : 14
@@ -127,11 +127,11 @@ export struct CinematicBackdrop {
           }
         })
 
-      // 2. 中景珍珠亮边海浪丝带（6.8 秒反向涌动，交叠产生有机流动感）
+      // 2. 中景珍珠亮边海浪丝带（画布延伸至视口下方 120%，杜绝底部直切边）
       Canvas(this.wave2Ctx)
-        .width('136%')
-        .height('58%')
-        .position({ x: '-18%', y: this.variant === 'home' ? '44%' : '56%' })
+        .width('144%')
+        .height('76%')
+        .position({ x: '-22%', y: this.variant === 'home' ? '44%' : '56%' })
         .translate({
           x: this.wavePhase2 ? -30 : 30,
           y: this.wavePhase2 ? 12 : -12
@@ -156,14 +156,19 @@ export struct CinematicBackdrop {
           }
         })
 
-      // 3. 近景底部液态玻璃折射流光浪（5.4 秒轻柔拂过底部胶囊正后方，让液态玻璃实时流光微漾）
+      // 3. 近景底部起伏海浪层（双谐波自然波峰波谷，画布底边延伸至 112%+，永不变平）
       Canvas(this.wave3Ctx)
-        .width('132%')
-        .height('28%')
-        .position({ x: '-16%', y: '75%' })
+        .width('146%')
+        .height('44%')
+        .position({ x: '-23%', y: this.variant === 'home' ? '68%' : '72%' })
         .translate({
-          x: this.wavePhase3 ? 28 : -28,
-          y: this.wavePhase3 ? -8 : 8
+          x: this.wavePhase3 ? 34 : -34,
+          y: this.wavePhase3 ? -12 : 10
+        })
+        .rotate({ angle: this.wavePhase3 ? -2.2 : 2.2 })
+        .scale({
+          x: this.wavePhase3 ? 1.03 : 0.99,
+          y: this.wavePhase3 ? 1.05 : 0.97
         })
         .animation({
           duration: 5400,
@@ -225,39 +230,39 @@ export struct CinematicBackdrop {
 
     // 丝绸波浪曲线轮廓
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.42);
-    ctx.bezierCurveTo(w * 0.28, h * 0.58, w * 0.62, h * 0.14, w, h * 0.24);
+    ctx.moveTo(0, h * 0.34);
+    ctx.bezierCurveTo(w * 0.28, h * 0.48, w * 0.62, h * 0.12, w, h * 0.22);
     ctx.lineTo(w, h);
     ctx.lineTo(0, h);
     ctx.closePath();
 
-    const fill = ctx.createLinearGradient(0, h * 0.14, w * 0.85, h);
+    const fill = ctx.createLinearGradient(0, h * 0.12, w * 0.85, h);
     if (this.themeMode === 'dark') {
       fill.addColorStop(0.0, 'rgba(66, 108, 178, 0.24)');
       fill.addColorStop(0.42, 'rgba(28, 44, 78, 0.18)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
     } else if (this.variant === 'home') {
-      // 还原锁屏蔚蓝 → 柔薰衣草紫 → 冰蓝丝绸过渡
-      fill.addColorStop(0.0, 'rgba(184, 240, 255, 0.46)');
-      fill.addColorStop(0.28, 'rgba(92, 152, 232, 0.56)');
-      fill.addColorStop(0.66, 'rgba(116, 128, 214, 0.48)');
-      fill.addColorStop(1.0, 'rgba(42, 102, 204, 0.16)');
+      // 清透浅冰蓝 → 淡薰衣草雾紫 → 水光柔蓝过渡
+      fill.addColorStop(0.0, 'rgba(226, 249, 255, 0.42)');
+      fill.addColorStop(0.30, 'rgba(154, 204, 250, 0.36)');
+      fill.addColorStop(0.66, 'rgba(176, 188, 246, 0.28)');
+      fill.addColorStop(1.0, 'rgba(150, 200, 248, 0.06)');
     } else {
-      fill.addColorStop(0.0, 'rgba(136, 194, 250, 0.26)');
-      fill.addColorStop(0.50, 'rgba(122, 144, 220, 0.18)');
-      fill.addColorStop(1.0, 'rgba(56, 134, 230, 0.06)');
+      fill.addColorStop(0.0, 'rgba(182, 222, 254, 0.20)');
+      fill.addColorStop(0.50, 'rgba(180, 196, 246, 0.14)');
+      fill.addColorStop(1.0, 'rgba(146, 198, 248, 0.04)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
 
     // 浪脊珍珠高光线
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.42);
-    ctx.bezierCurveTo(w * 0.28, h * 0.58, w * 0.62, h * 0.14, w, h * 0.24);
+    ctx.moveTo(0, h * 0.34);
+    ctx.bezierCurveTo(w * 0.28, h * 0.48, w * 0.62, h * 0.12, w, h * 0.22);
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(228, 192, 99, 0.28)'
-      : 'rgba(232, 248, 255, 0.72)';
-    ctx.lineWidth = this.themeMode === 'dark' ? 1.8 : 2.6;
+      : 'rgba(246, 252, 255, 0.78)';
+    ctx.lineWidth = this.themeMode === 'dark' ? 1.8 : 2.4;
     ctx.stroke();
   }
 
@@ -274,43 +279,43 @@ export struct CinematicBackdrop {
     ctx.clearRect(0, 0, w, h);
 
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.54);
-    ctx.bezierCurveTo(w * 0.34, h * 0.24, w * 0.68, h * 0.64, w, h * 0.28);
+    ctx.moveTo(0, h * 0.44);
+    ctx.bezierCurveTo(w * 0.34, h * 0.18, w * 0.68, h * 0.54, w, h * 0.24);
     ctx.lineTo(w, h);
     ctx.lineTo(0, h);
     ctx.closePath();
 
-    const fill = ctx.createLinearGradient(0, h * 0.22, w, h * 0.96);
+    const fill = ctx.createLinearGradient(0, h * 0.18, w, h * 0.96);
     if (this.themeMode === 'dark') {
       fill.addColorStop(0.0, 'rgba(228, 192, 99, 0.20)');
       fill.addColorStop(0.48, 'rgba(84, 128, 198, 0.16)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
     } else if (this.variant === 'home') {
-      fill.addColorStop(0.0, 'rgba(130, 174, 242, 0.52)');
-      fill.addColorStop(0.38, 'rgba(128, 134, 218, 0.42)');
-      fill.addColorStop(0.75, 'rgba(42, 118, 224, 0.56)');
-      fill.addColorStop(1.0, 'rgba(218, 236, 252, 0.40)');
+      fill.addColorStop(0.0, 'rgba(176, 218, 254, 0.34)');
+      fill.addColorStop(0.38, 'rgba(184, 194, 246, 0.26)');
+      fill.addColorStop(0.74, 'rgba(122, 184, 246, 0.30)');
+      fill.addColorStop(1.0, 'rgba(232, 246, 255, 0.14)');
     } else {
-      fill.addColorStop(0.0, 'rgba(88, 166, 242, 0.28)');
-      fill.addColorStop(0.55, 'rgba(118, 140, 222, 0.24)');
-      fill.addColorStop(1.0, 'rgba(34, 114, 224, 0.22)');
+      fill.addColorStop(0.0, 'rgba(146, 204, 252, 0.20)');
+      fill.addColorStop(0.55, 'rgba(174, 192, 244, 0.16)');
+      fill.addColorStop(1.0, 'rgba(126, 188, 248, 0.12)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
 
     // 中景浪峰反光丝线
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.54);
-    ctx.bezierCurveTo(w * 0.34, h * 0.24, w * 0.68, h * 0.64, w, h * 0.28);
+    ctx.moveTo(0, h * 0.44);
+    ctx.bezierCurveTo(w * 0.34, h * 0.18, w * 0.68, h * 0.54, w, h * 0.24);
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(243, 239, 232, 0.22)'
-      : 'rgba(255, 255, 255, 0.78)';
+      : 'rgba(255, 255, 255, 0.80)';
     ctx.lineWidth = this.themeMode === 'dark' ? 1.4 : 2.2;
     ctx.stroke();
   }
 
   /**
-   * 近景底部折射流光浪：专门在悬浮液态玻璃胶囊后方流淌，制造真实的水面焦散与玻璃折射波纹
+   * 近景底部起伏海浪：双谐波连续波峰波谷 + 珍珠浪脊高光 + 折射水光丝（彻底消除底部平直感）
    */
   private drawCausticWave(): void {
     const w = this.wave3Ctx.width;
@@ -321,37 +326,80 @@ export struct CinematicBackdrop {
     const ctx = this.wave3Ctx;
     ctx.clearRect(0, 0, w, h);
 
+    const steps = 80;
+    const waveY = (u: number): number => {
+      return h * (0.34 + 0.11 * Math.sin(u * Math.PI * 3.2 + 0.4) + 0.045 * Math.sin(u * Math.PI * 5.6 + 1.9));
+    };
+
+    // 1. 底部起伏海浪主体（填满至画布底部，避免任何平直边露出）
+    ctx.beginPath();
+    ctx.moveTo(0, waveY(0));
+    for (let i = 1; i <= steps; i++) {
+      const u = i / steps;
+      ctx.lineTo(u * w, waveY(u));
+    }
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+
+    const fill = ctx.createLinearGradient(0, h * 0.16, w * 0.9, h);
+    if (this.themeMode === 'dark') {
+      fill.addColorStop(0.0, 'rgba(228, 192, 99, 0.22)');
+      fill.addColorStop(0.38, 'rgba(92, 140, 212, 0.18)');
+      fill.addColorStop(0.76, 'rgba(28, 46, 82, 0.14)');
+      fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.04)');
+    } else if (this.variant === 'home') {
+      fill.addColorStop(0.0, 'rgba(170, 226, 255, 0.36)');
+      fill.addColorStop(0.36, 'rgba(126, 192, 248, 0.30)');
+      fill.addColorStop(0.72, 'rgba(170, 188, 246, 0.24)');
+      fill.addColorStop(1.0, 'rgba(226, 244, 255, 0.12)');
+    } else {
+      fill.addColorStop(0.0, 'rgba(154, 218, 254, 0.24)');
+      fill.addColorStop(0.45, 'rgba(130, 190, 248, 0.20)');
+      fill.addColorStop(1.0, 'rgba(176, 206, 248, 0.08)');
+    }
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    // 2. 起伏浪脊珍珠高光线
+    ctx.beginPath();
+    ctx.moveTo(0, waveY(0));
+    for (let i = 1; i <= steps; i++) {
+      const u = i / steps;
+      ctx.lineTo(u * w, waveY(u));
+    }
+    ctx.strokeStyle = this.themeMode === 'dark'
+      ? 'rgba(243, 239, 232, 0.32)'
+      : 'rgba(255, 255, 255, 0.84)';
+    ctx.lineWidth = this.themeMode === 'dark' ? 1.5 : 2.2;
+    ctx.stroke();
+
+    // 3. 错相折射水光波纹丝（在底部液态玻璃后方制造灵动焦散）
+    const causticY = (u: number): number => {
+      return h * (0.50 + 0.085 * Math.sin(u * Math.PI * 2.8 + 2.4) + 0.035 * Math.sin(u * Math.PI * 5.0 + 0.6));
+    };
     const ribbonGrad = ctx.createLinearGradient(0, h * 0.5, w, h * 0.5);
     if (this.themeMode === 'dark') {
       ribbonGrad.addColorStop(0.0, 'rgba(228, 192, 99, 0.05)');
-      ribbonGrad.addColorStop(0.28, 'rgba(228, 192, 99, 0.58)');
-      ribbonGrad.addColorStop(0.56, 'rgba(243, 239, 232, 0.36)');
-      ribbonGrad.addColorStop(0.78, 'rgba(126, 178, 244, 0.54)');
+      ribbonGrad.addColorStop(0.32, 'rgba(228, 192, 99, 0.42)');
+      ribbonGrad.addColorStop(0.68, 'rgba(126, 178, 244, 0.40)');
       ribbonGrad.addColorStop(1.0, 'rgba(126, 178, 244, 0.05)');
     } else {
-      ribbonGrad.addColorStop(0.0, 'rgba(34, 112, 226, 0.08)');
-      ribbonGrad.addColorStop(0.26, 'rgba(28, 108, 228, 0.62)');
-      ribbonGrad.addColorStop(0.52, 'rgba(130, 154, 234, 0.54)');
-      ribbonGrad.addColorStop(0.76, 'rgba(64, 196, 236, 0.60)');
-      ribbonGrad.addColorStop(1.0, 'rgba(64, 196, 236, 0.08)');
+      ribbonGrad.addColorStop(0.0, 'rgba(116, 196, 250, 0.06)');
+      ribbonGrad.addColorStop(0.30, 'rgba(98, 176, 248, 0.36)');
+      ribbonGrad.addColorStop(0.58, 'rgba(164, 184, 246, 0.30)');
+      ribbonGrad.addColorStop(0.82, 'rgba(112, 214, 248, 0.34)');
+      ribbonGrad.addColorStop(1.0, 'rgba(112, 214, 248, 0.06)');
     }
-
+    ctx.beginPath();
+    ctx.moveTo(0, causticY(0));
+    for (let i = 1; i <= steps; i++) {
+      const u = i / steps;
+      ctx.lineTo(u * w, causticY(u));
+    }
     ctx.strokeStyle = ribbonGrad;
-    ctx.lineWidth = 26;
+    ctx.lineWidth = 10;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(w * 0.04, h * 0.62);
-    ctx.bezierCurveTo(w * 0.32, h * 0.22, w * 0.66, h * 0.84, w * 0.96, h * 0.40);
-    ctx.stroke();
-
-    // 第二条纤细珍珠水光丝线
-    ctx.strokeStyle = this.themeMode === 'dark'
-      ? 'rgba(243, 239, 232, 0.24)'
-      : 'rgba(255, 255, 255, 0.72)';
-    ctx.lineWidth = 2.0;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.06, h * 0.48);
-    ctx.bezierCurveTo(w * 0.36, h * 0.76, w * 0.64, h * 0.18, w * 0.94, h * 0.52);
     ctx.stroke();
   }
 

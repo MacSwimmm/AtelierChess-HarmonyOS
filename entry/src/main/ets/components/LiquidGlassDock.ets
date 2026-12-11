@@ -76,8 +76,19 @@ export struct CinematicGoldButton {
           ? [[this.t().accentBright, 0.0], [this.t().accent, 1.0]]
           : [[this.t().accent, 0.0], [this.t().accent, 1.0]])
         : (this.isPressed
-          ? [[this.t().accentBright, 0.0], [this.t().accent, 1.0]]
-          : [[this.t().accent, 0.0], [this.t().accentDeep, 1.0]])
+          ? [['rgba(102, 174, 252, 0.92)', 0.0], ['rgba(60, 142, 242, 0.90)', 1.0]]
+          : [['rgba(78, 156, 248, 0.86)', 0.0], ['rgba(46, 124, 226, 0.88)', 1.0]])
+    })
+    .border({
+      width: this.t().isDark ? 0 : { top: 1.1, bottom: 0.7, left: 0.7, right: 0.7 },
+      color: this.t().isDark
+        ? Color.Transparent
+        : {
+          top: 'rgba(255, 255, 255, 0.56)',
+          bottom: 'rgba(42, 118, 220, 0.24)',
+          left: 'rgba(255, 255, 255, 0.28)',
+          right: 'rgba(255, 255, 255, 0.28)'
+        }
     })
     .shadow({
       radius: 26,
@@ -165,9 +176,9 @@ export struct LiquidGlassPillButton {
       .padding({ left: 22, right: 22 })
       .borderRadius(AtelierMetrics.PILL_RADIUS)
       .backgroundEffect({
-        radius: 30,
-        saturation: 1.9,
-        brightness: this.t().isDark ? 1.12 : 1.06,
+        radius: 15,
+        saturation: 2.2,
+        brightness: this.t().isDark ? 1.14 : 1.03,
         color: this.isPressed ? this.t().glassClearPressed : this.t().glassClearFill
       })
       .systemMaterial(this.getMaterial())
@@ -175,7 +186,7 @@ export struct LiquidGlassPillButton {
         angle: 180,
         colors: [
           [this.t().glassGradTop, 0.0],
-          [this.t().glassGradMid, 0.45],
+          [this.t().glassGradMid, 0.34],
           [this.t().glassGradBottom, 1.0]
         ]
       })
@@ -350,9 +361,9 @@ export struct FloatingLiquidGlassDock {
       .padding({ left: 8, right: 8 })
       .borderRadius(AtelierMetrics.PILL_RADIUS)
       .backgroundEffect({
-        radius: 28,
-        saturation: 2.05,
-        brightness: this.t().isDark ? 1.14 : 1.06,
+        radius: 15,
+        saturation: 2.25,
+        brightness: this.t().isDark ? 1.14 : 1.03,
         color: this.t().glassDockFill
       })
       .systemMaterial(this.getMaterial())
@@ -360,7 +371,7 @@ export struct FloatingLiquidGlassDock {
         angle: 180,
         colors: [
           [this.t().glassGradTop, 0.0],
-          [this.t().glassGradMid, 0.42],
+          [this.t().glassGradMid, 0.34],
           [this.t().glassGradBottom, 1.0]
         ]
       })

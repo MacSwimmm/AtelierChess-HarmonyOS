@@ -12,9 +12,11 @@ import {
   CinematicGoldButton,
   FloatingLiquidGlassDock,
   GlassDockAction,
+  LiquidGlassCard,
   LiquidGlassPillButton
 } from '../components/LiquidGlassDock';
 import {
+  LiquidGlassToggle,
   LiquidSlidingChipBar,
   LiquidSlidingSegment,
   SpringPillButton
@@ -40,8 +42,13 @@ import {
   AtelierThemeColors,
   buildHarmonyLiquidGlass,
   getAtelierTheme,
+  GLASS_SATURATION,
+  glassBlurRadius,
+  glassBrightness,
+  glassLensStops,
   ThemeMode
 } from '../model/AtelierTheme';
+import { feedbackService } from '../service/FeedbackService';
 
 type ScreenView = 'home' | 'game';
 
@@ -65,6 +72,9 @@ const PROMOTION_CHOICES: PromotionChoice[] = [
 struct Index {
   @StorageProp('topSafePx') topSafePx: number = 0;
   @StorageProp('bottomSafePx') bottomSafePx: number = 0;
+  // 振动 / 音效开关（由 FeedbackService 持久化并同步到 AppStorage）
+  @StorageProp('hapticEnabled') hapticEnabled: boolean = true;
+  @StorageProp('soundEnabled') soundEnabled: boolean = true;
 
   // 双主题与页面导航状态
   @State private themeMode: ThemeMode = 'light';
@@ -109,6 +119,11 @@ struct Index {
   @State private showResultSheet: boolean = false;
   @State private backBtnPressed: boolean = false;
   @State private themeBtnPressed: boolean = false;
+  @State private gearBtnPressed: boolean = false;
+  @State private settingsBackPressed: boolean = false;
+  @State private previewBtnPressed: boolean = false;
+  // 独立设置页（覆盖在首页/对弈之上，关闭后棋局状态完整保留）
+  @State private showSettingsPage: boolean = false;
 
   private readonly difficultyLabels: string[] = AI_DIFFICULTY_PRESETS.map((p: AiDifficultyPreset) => p.label);
   private readonly sideLabels: string[] = ['执白', '执黑'];
@@ -136,7 +151,7 @@ struct Index {
   private getSheetGlassMaterial(): uiMaterial.ImmersiveMaterial | undefined {
     const theme = this.t();
     return buildHarmonyLiquidGlass(
-      uiMaterial.ImmersiveStyle.THIN,
+      uiMaterial.ImmersiveStyle.ULTRA_THIN,
       theme.glassSheetFill,
       theme.glassLightFeedback,
       false
@@ -151,9 +166,8 @@ struct Index {
   }
 
   private syncStatusBarColor(): void {
-    const contentColor = this.themeMode === 'dark'
-      ? '#F3EFE8'
-      : (this.currentScreen === 'home' ? '#FFFFFF' : '#0E2440');
+    // 晴澜浅色全局明亮底 → 深色状态栏文字；影金暗色 → 暖白文字
+    const contentColor = this.themeMode === 'dark' ? '#F3EFE8' : '#0E2440';
     try {
       const hostCtx = this.getUIContext().getHostContext();
       if (hostCtx) {
@@ -190,15 +204,21 @@ struct Index {
     try {
       const disp = display.getDefaultDisplaySync();
       const uiCtx = this.getUIContext();
-      const widthVp = uiCtx.px2vp(disp.width);
-      const heightVp = uiCtx.px2vp(disp.height);
-      const maxByWidth = widthVp - 28;
-      const maxByHeight = heightVp - 340;
-      const clamped = Math.max(264, Math.min(maxByWidth, maxByHeight, 408));
-      this.boardSizeVp = Math.floor(clamped / 8) * 8;
+      this.boardSizeVp = this.calcBoardSize(uiCtx.px2vp(disp.width), uiCtx.px2vp(disp.height));
     } catch (_err) {
-      this.boardSizeVp = 336;
+      this.boardSizeVp = 352;
     }
+  }
+
+  /**
+   * 棋盘尽可能铺满屏宽（仅保留 4vp 左右呼吸边距），并按纵向可用空间封顶
+   */
+  private calcBoardSize(widthVp: number, heightVp: number): number {
+    const maxByWidth = widthVp - 8;
+    const reservedHeight = this.getTopSafeVp() + this.getBottomSafeVp() + 258;
+    const maxByHeight = heightVp - reservedHeight;
+    const clamped = Math.max(264, Math.min(maxByWidth, maxByHeight, 640));
+    return Math.floor(clamped / 8) * 8;
   }
 
   private getTopSafeVp(): number {
@@ -322,6 +342,8 @@ struct Index {
       } else {
         this.selectedSquare = { row: row, col: col };
         this.legalTargets = this.engine.getLegalMovesForSquare(row, col);
+        // 拿起棋子时的轻触反馈
+        feedbackService.tap();
       }
       this.boardVersion++;
     } else {
@@ -618,6 +640,10 @@ struct Index {
       if (this.showResultSheet) {
         this.ResultGlassOverlay()
       }
+
+      if (this.showSettingsPage) {
+        this.SettingsPageView()
+      }
     }
     .width('100%')
     .height('100%')
@@ -626,9 +652,7 @@ struct Index {
       const w = Number(newVal.width);
       const h = Number(newVal.height);
       if (w > 200 && h > 400) {
-        const maxW = w - 28;
-        const maxH = h - 340;
-        const nextSize = Math.floor(Math.max(264, Math.min(maxW, maxH, 408)) / 8) * 8;
+        const nextSize = this.calcBoardSize(w, h);
         if (Math.abs(nextSize - this.boardSizeVp) >= 8) {
           this.boardSizeVp = nextSize;
           this.boardVersion++;
@@ -658,33 +682,33 @@ struct Index {
           Text(this.themeMode === 'light' ? '☼' : '☾')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeMode === 'light' ? '#FFFFFF' : this.t().accent)
+            .fontColor(this.t().accent)
           Text(this.themeMode === 'light' ? '晴澜' : '影金')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeMode === 'light' ? '#FFFFFF' : this.t().inkPrimary)
+            .fontColor(this.t().inkPrimary)
             .letterSpacing(0.8)
         }
         .height(34)
         .padding({ left: 13, right: 14 })
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 14,
-          saturation: 2.15,
-          brightness: this.themeMode === 'light' ? 1.04 : 1.14,
-          color: this.themeMode === 'light'
-            ? (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.14)')
-            : (this.themeBtnPressed ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)')
+          radius: glassBlurRadius(false),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
+          color: this.themeBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
         })
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
         .border({
-          width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
+          width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
           color: {
-            top: this.themeMode === 'light' ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.52)',
-            bottom: this.themeMode === 'light' ? 'rgba(255, 255, 255, 0.32)' : 'rgba(228, 192, 99, 0.30)',
-            left: 'rgba(255, 255, 255, 0.32)',
-            right: 'rgba(255, 255, 255, 0.32)'
+            top: this.t().glassRimTop,
+            bottom: this.t().glassRimBottom,
+            left: this.t().glassRimSide,
+            right: this.t().glassRimSide
           }
         })
+        .shadow({ radius: 16, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 5 })
         .scale({ x: this.themeBtnPressed ? 0.92 : 1.0, y: this.themeBtnPressed ? 0.92 : 1.0 })
         .animation({
           duration: this.themeBtnPressed ? 90 : 360,
@@ -693,12 +717,58 @@ struct Index {
         .onTouch((event: TouchEvent) => {
           if (event.type === TouchType.Down) {
             this.themeBtnPressed = true;
+            feedbackService.tap();
           } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
             this.themeBtnPressed = false;
           }
         })
         .onClick(() => {
           this.toggleTheme();
+        })
+
+        // 设置入口（液态玻璃圆形按钮）
+        Stack({ alignContent: Alignment.Center }) {
+          Text('⚙')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.t().inkPrimary)
+        }
+        .width(34)
+        .height(34)
+        .margin({ left: 8 })
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .backgroundEffect({
+          radius: glassBlurRadius(false),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
+          color: this.gearBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+        })
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
+        .border({
+          width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
+          color: {
+            top: this.t().glassRimTop,
+            bottom: this.t().glassRimBottom,
+            left: this.t().glassRimSide,
+            right: this.t().glassRimSide
+          }
+        })
+        .shadow({ radius: 16, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 5 })
+        .scale({ x: this.gearBtnPressed ? 0.90 : 1.0, y: this.gearBtnPressed ? 0.90 : 1.0 })
+        .animation({
+          duration: this.gearBtnPressed ? 90 : 360,
+          curve: this.gearBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.gearBtnPressed = true;
+            feedbackService.tap();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.gearBtnPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.showSettingsPage = true;
         })
       }
       .width('100%')
@@ -714,7 +784,7 @@ struct Index {
           .letterSpacing(-1.2)
           .textShadow(
             this.themeMode === 'light'
-              ? { radius: 16, color: 'rgba(38, 102, 184, 0.22)', offsetX: 0, offsetY: 3 }
+              ? { radius: 18, color: 'rgba(58, 134, 244, 0.16)', offsetX: 0, offsetY: 4 }
               : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
           )
 
@@ -773,19 +843,15 @@ struct Index {
           .padding({ left: 18, right: 18, top: 14, bottom: 14 })
           .borderRadius(22)
           .backgroundEffect({
-            radius: 15,
-            saturation: 2.25,
-            brightness: this.t().isDark ? 1.14 : 1.03,
+            radius: glassBlurRadius(false),
+            saturation: GLASS_SATURATION,
+            brightness: glassBrightness(this.t()),
             color: this.t().glassClearFill
           })
           .systemMaterial(this.getCardGlassMaterial())
           .linearGradient({
             angle: 180,
-            colors: [
-              [this.t().glassGradTop, 0.0],
-              [this.t().glassGradMid, 0.34],
-              [this.t().glassGradBottom, 1.0]
-            ]
+            colors: glassLensStops(this.t())
           })
           .border({
             width: { top: 1.3, bottom: 0.9, left: 0.9, right: 0.9 },
@@ -871,11 +937,12 @@ struct Index {
         .height(40)
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 14,
-          saturation: 2.1,
-          brightness: this.t().isDark ? 1.14 : 1.03,
+          radius: glassBlurRadius(false),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
           color: this.backBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
         })
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
         .border({
           width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
           color: {
@@ -894,6 +961,7 @@ struct Index {
         .onTouch((event: TouchEvent) => {
           if (event.type === TouchType.Down) {
             this.backBtnPressed = true;
+            feedbackService.tap();
           } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
             this.backBtnPressed = false;
           }
@@ -935,11 +1003,12 @@ struct Index {
         .padding({ left: 12, right: 12 })
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundEffect({
-          radius: 14,
-          saturation: 2.1,
-          brightness: this.t().isDark ? 1.14 : 1.03,
+          radius: glassBlurRadius(false),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
           color: this.t().glassClearFill
         })
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
         .border({
           width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
           color: {
@@ -952,7 +1021,10 @@ struct Index {
         .shadow({ radius: 14, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 4 })
       }
       .width('100%')
-      .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 10 })
+      .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 6 })
+
+      // 中部棋盘区域在顶栏与底部胶囊之间垂直居中，消除底部大片空白
+      Blank()
 
       // 2. 上方棋手信息条
       this.PlayerQuietRow(true)
@@ -993,10 +1065,16 @@ struct Index {
         boardMatrix: this.boardMatrix,
         onSquareTap: (r: number, c: number) => {
           this.handleSquareTap(r, c);
+        },
+        onPieceLanded: (isCapture: boolean) => {
+          feedbackService.pieceDrop(isCapture);
         }
       })
 
-      // 5. 横向 SAN 记谱流
+      // 5. 下方棋手信息条（与上方棋手信息条对称紧贴棋盘）
+      this.PlayerQuietRow(false)
+
+      // 6. 横向 SAN 记谱流（高通透液态玻璃胶囊）
       Row() {
         if (this.moveHistory.length === 0) {
           Text('轻触棋子开始对弈')
@@ -1043,11 +1121,26 @@ struct Index {
         }
       }
       .width(this.boardSizeVp)
-      .height(32)
-      .margin({ top: 10, bottom: 4 })
-
-      // 6. 下方棋手信息条
-      this.PlayerQuietRow(false)
+      .height(36)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(AtelierMetrics.PILL_RADIUS)
+      .backgroundEffect({
+        radius: glassBlurRadius(false),
+        saturation: GLASS_SATURATION,
+        brightness: glassBrightness(this.t()),
+        color: this.t().glassClearFill
+      })
+      .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
+      .border({
+        width: { top: 1.0, bottom: 0.7, left: 0.7, right: 0.7 },
+        color: {
+          top: this.t().glassRimTop,
+          bottom: this.t().glassRimBottom,
+          left: this.t().glassRimSide,
+          right: this.t().glassRimSide
+        }
+      })
+      .margin({ top: 6 })
 
       Blank()
 
@@ -1186,6 +1279,11 @@ struct Index {
                   right: this.t().glassRimSide
                 }
               })
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  feedbackService.tap();
+                }
+              })
               .onClick(() => {
                 this.selectPromotion(choice.kind);
               })
@@ -1197,12 +1295,13 @@ struct Index {
         .padding(22)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 24,
-          saturation: 2.1,
-          brightness: this.t().isDark ? 1.14 : 1.03,
+          radius: glassBlurRadius(true),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
         .border({
           width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
           color: {
@@ -1420,22 +1519,36 @@ struct Index {
             .layoutWeight(1)
           }
           .width('100%')
+
+          // 进入完整设置页（振动 / 音效 / 主题）
+          Row() {
+            SpringPillButton({
+              label: `更多设置  ·  振动 ${this.hapticEnabled ? '开' : '关'} / 音效 ${this.soundEnabled ? '开' : '关'}`,
+              styleVariant: 'subtle',
+              btnHeight: 42,
+              fontSizeVp: 13,
+              themeMode: this.themeMode,
+              onAction: () => {
+                this.showSettingsSheet = false;
+                this.showSettingsPage = true;
+              }
+            })
+          }
+          .width('100%')
         }
         .width('100%')
         .padding({ left: 22, right: 22, top: 14, bottom: 24 })
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 24,
-          saturation: 2.1,
-          brightness: this.t().isDark ? 1.14 : 1.03,
+          radius: glassBlurRadius(true),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())
         .linearGradient({
           angle: 180,
-          colors: this.t().isDark
-            ? [['rgba(255, 255, 255, 0.11)', 0.0], ['rgba(255, 255, 255, 0.02)', 0.32], ['rgba(18, 23, 34, 0.06)', 1.0]]
-            : [['rgba(255, 255, 255, 0.36)', 0.0], ['rgba(248, 252, 255, 0.08)', 0.38], ['rgba(224, 242, 255, 0.16)', 1.0]]
+          colors: glassLensStops(this.t())
         })
         .border({
           width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
@@ -1533,12 +1646,13 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .borderRadius(AtelierMetrics.SHEET_RADIUS)
         .backgroundEffect({
-          radius: 24,
-          saturation: 2.1,
-          brightness: this.t().isDark ? 1.14 : 1.03,
+          radius: glassBlurRadius(true),
+          saturation: GLASS_SATURATION,
+          brightness: glassBrightness(this.t()),
           color: this.t().glassSheetFill
         })
         .systemMaterial(this.getSheetGlassMaterial())
+        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
         .border({
           width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
           color: {
@@ -1569,5 +1683,276 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+  }
+
+  // =========================================================================
+  // 独立设置页：振动反馈 / 落子音效 / 视觉主题
+  // =========================================================================
+  @Builder
+  SettingsPageView() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      CinematicBackdrop({
+        variant: 'game',
+        themeMode: this.themeMode
+      })
+
+      Scroll() {
+        Column({ space: 12 }) {
+          // 顶部导航：返回 + 标题
+          Row({ space: 14 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Text('←')
+                .fontSize(18)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkPrimary)
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(AtelierMetrics.PILL_RADIUS)
+            .backgroundEffect({
+              radius: glassBlurRadius(false),
+              saturation: GLASS_SATURATION,
+              brightness: glassBrightness(this.t()),
+              color: this.settingsBackPressed ? this.t().glassClearPressed : this.t().glassClearFill
+            })
+            .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
+            .border({
+              width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
+              color: {
+                top: this.t().glassRimTop,
+                bottom: this.t().glassRimBottom,
+                left: this.t().glassRimSide,
+                right: this.t().glassRimSide
+              }
+            })
+            .shadow({ radius: 14, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 4 })
+            .scale({ x: this.settingsBackPressed ? 0.90 : 1.0, y: this.settingsBackPressed ? 0.90 : 1.0 })
+            .animation({
+              duration: this.settingsBackPressed ? 90 : 360,
+              curve: this.settingsBackPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+            })
+            .onTouch((event: TouchEvent) => {
+              if (event.type === TouchType.Down) {
+                this.settingsBackPressed = true;
+                feedbackService.tap();
+              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                this.settingsBackPressed = false;
+              }
+            })
+            .onClick(() => {
+              this.showSettingsPage = false;
+            })
+
+            Column({ space: 2 }) {
+              Text('SETTINGS')
+                .fontSize(10)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().accent)
+                .letterSpacing(2.0)
+              Text('设置')
+                .fontSize(22)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkPrimary)
+            }
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .padding({ top: this.getTopSafeVp() + 8, bottom: 10 })
+
+          // 分组一：触感与声音
+          this.SettingsSectionLabel('触感与声音  ·  HAPTICS & SOUND')
+          LiquidGlassCard({ themeMode: this.themeMode }) {
+            this.SettingsToggleRow('haptic')
+            Divider()
+              .strokeWidth(0.6)
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(30, 80, 150, 0.08)')
+            this.SettingsToggleRow('sound')
+            Divider()
+              .strokeWidth(0.6)
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(30, 80, 150, 0.08)')
+            // 试听落子效果
+            Row() {
+              Column({ space: 2 }) {
+                Text('试一下落子')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkPrimary)
+                Text(this.hapticEnabled || this.soundEnabled ? '按当前设置播放一次“哒”' : '振动与音效均已关闭')
+                  .fontSize(11.5)
+                  .fontColor(this.t().inkMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text('哒 · 试听')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                .height(34)
+                .padding({ left: 14, right: 14 })
+                .borderRadius(AtelierMetrics.PILL_RADIUS)
+                .backgroundColor(this.previewBtnPressed ? this.t().accentSoftBorder : this.t().accentSoftFill)
+                .border({ width: 0.8, color: this.t().accentSoftBorder })
+                .scale({ x: this.previewBtnPressed ? 0.93 : 1.0, y: this.previewBtnPressed ? 0.93 : 1.0 })
+                .animation({
+                  duration: this.previewBtnPressed ? 90 : 340,
+                  curve: this.previewBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+                })
+                .onTouch((event: TouchEvent) => {
+                  if (event.type === TouchType.Down) {
+                    this.previewBtnPressed = true;
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.previewBtnPressed = false;
+                  }
+                })
+                .onClick(() => {
+                  feedbackService.preview();
+                })
+            }
+            .width('100%')
+            .height(64)
+          }
+
+          // 分组二：视觉主题
+          this.SettingsSectionLabel('视觉主题  ·  APPEARANCE')
+          LiquidGlassCard({ themeMode: this.themeMode }) {
+            Column({ space: 10 }) {
+              LiquidSlidingSegment({
+                options: this.themeLabels,
+                selectedIndex: this.themeMode === 'light' ? 0 : 1,
+                trackHeight: 42,
+                compact: false,
+                themeMode: this.themeMode,
+                useAccentThumb: true,
+                onSelect: (idx: number) => {
+                  this.setTheme(idx === 0 ? 'light' : 'dark');
+                }
+              })
+              Text(this.themeMode === 'light' ? '晴澜 · 珍珠白与晨光蓝的明亮通透' : '影金 · 电影暗场与暖金流光')
+                .fontSize(11.5)
+                .fontColor(this.t().inkMuted)
+                .width('100%')
+            }
+            .padding({ top: 12, bottom: 12 })
+          }
+
+          // 分组三：关于
+          this.SettingsSectionLabel('关于  ·  ABOUT')
+          LiquidGlassCard({ themeMode: this.themeMode }) {
+            Column({ space: 6 }) {
+              Text('Atelier Chess · 格弈')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkPrimary)
+                .width('100%')
+              Text('Stockfish 11 原生 C++ 引擎  ·  FIDE 完整规则  ·  HarmonyOS')
+                .fontSize(11.5)
+                .fontColor(this.t().inkMuted)
+                .width('100%')
+            }
+            .padding({ top: 14, bottom: 14 })
+          }
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, bottom: this.getBottomSafeVp() + 28 })
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .align(Alignment.Top)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.t().canvasBg)
+    .transition(
+      TransitionEffect.translate({ x: 48 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 300, curve: curves.springMotion(0.4, 0.86) })
+    )
+  }
+
+  @Builder
+  SettingsSectionLabel(title: string) {
+    Text(title)
+      .fontSize(11)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.t().inkMuted)
+      .letterSpacing(1.2)
+      .width('100%')
+      .padding({ left: 6, top: 10 })
+  }
+
+  /**
+   * 设置开关行（kind: 'haptic' | 'sound'），直接读取组件状态以保证响应式刷新
+   */
+  @Builder
+  SettingsToggleRow(kind: string) {
+    Row({ space: 14 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(kind === 'haptic' ? '≈' : '♪')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(12)
+      .backgroundColor(this.t().accentSoftFill)
+
+      Column({ space: 2 }) {
+        Text(kind === 'haptic' ? '振动反馈' : '落子音效')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.t().inkPrimary)
+        Text(kind === 'haptic' ? '按键轻触与棋子落盘时的细腻马达触感' : '棋子落到棋盘上清脆的“哒”声')
+          .fontSize(11.5)
+          .fontColor(this.t().inkMuted)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      LiquidGlassToggle({
+        isOn: kind === 'haptic' ? this.hapticEnabled : this.soundEnabled,
+        themeMode: this.themeMode,
+        onToggle: (next: boolean) => {
+          if (kind === 'haptic') {
+            feedbackService.setHapticEnabled(next);
+          } else {
+            feedbackService.tap();
+            feedbackService.setSoundEnabled(next);
+          }
+        }
+      })
+    }
+    .width('100%')
+    .height(68)
+  }
+
+  /**
+   * 系统返回手势：优先关闭设置页/弹层，其次从对弈返回首页
+   */
+  onBackPress(): boolean {
+    if (this.showSettingsPage) {
+      this.showSettingsPage = false;
+      return true;
+    }
+    if (this.pendingPromotionMoves.length > 0) {
+      this.pendingPromotionMoves = [];
+      return true;
+    }
+    if (this.showSettingsSheet) {
+      this.showSettingsSheet = false;
+      return true;
+    }
+    if (this.showResultSheet) {
+      this.showResultSheet = false;
+      return true;
+    }
+    if (this.currentScreen === 'game') {
+      this.returnHome();
+      return true;
+    }
+    return false;
   }
 }

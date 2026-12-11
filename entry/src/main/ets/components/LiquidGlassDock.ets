@@ -8,8 +8,13 @@ import {
   AtelierThemeColors,
   buildHarmonyLiquidGlass,
   getAtelierTheme,
+  GLASS_SATURATION,
+  glassBlurRadius,
+  glassBrightness,
+  glassLensStops,
   ThemeMode
 } from '../model/AtelierTheme';
+import { feedbackService } from '../service/FeedbackService';
 
 export interface GlassDockAction {
   id: string;
@@ -77,17 +82,17 @@ export struct CinematicGoldButton {
           : [[this.t().accent, 0.0], [this.t().accent, 1.0]])
         : (this.isPressed
           ? [['rgba(102, 174, 252, 0.92)', 0.0], ['rgba(60, 142, 242, 0.90)', 1.0]]
-          : [['rgba(78, 156, 248, 0.86)', 0.0], ['rgba(46, 124, 226, 0.88)', 1.0]])
+          : [['rgba(92, 166, 255, 0.90)', 0.0], ['rgba(44, 116, 230, 0.92)', 1.0]])
     })
     .border({
-      width: this.t().isDark ? 0 : { top: 1.1, bottom: 0.7, left: 0.7, right: 0.7 },
+      width: this.t().isDark ? 0 : { top: 1.2, bottom: 0.7, left: 0.7, right: 0.7 },
       color: this.t().isDark
         ? Color.Transparent
         : {
-          top: 'rgba(255, 255, 255, 0.56)',
-          bottom: 'rgba(42, 118, 220, 0.24)',
-          left: 'rgba(255, 255, 255, 0.28)',
-          right: 'rgba(255, 255, 255, 0.28)'
+          top: 'rgba(255, 255, 255, 0.70)',
+          bottom: 'rgba(36, 104, 216, 0.30)',
+          left: 'rgba(255, 255, 255, 0.30)',
+          right: 'rgba(255, 255, 255, 0.30)'
         }
     })
     .shadow({
@@ -104,6 +109,7 @@ export struct CinematicGoldButton {
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.isPressed = true;
+        feedbackService.tap();
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.isPressed = false;
       }
@@ -176,22 +182,18 @@ export struct LiquidGlassPillButton {
       .padding({ left: 22, right: 22 })
       .borderRadius(AtelierMetrics.PILL_RADIUS)
       .backgroundEffect({
-        radius: 15,
-        saturation: 2.2,
-        brightness: this.t().isDark ? 1.14 : 1.03,
+        radius: glassBlurRadius(false),
+        saturation: GLASS_SATURATION,
+        brightness: glassBrightness(this.t()),
         color: this.isPressed ? this.t().glassClearPressed : this.t().glassClearFill
       })
       .systemMaterial(this.getMaterial())
       .linearGradient({
         angle: 180,
-        colors: [
-          [this.t().glassGradTop, 0.0],
-          [this.t().glassGradMid, 0.34],
-          [this.t().glassGradBottom, 1.0]
-        ]
+        colors: glassLensStops(this.t())
       })
       .border({
-        width: { top: 1.3, bottom: 0.9, left: 0.85, right: 0.85 },
+        width: { top: 1.3, bottom: 1.0, left: 0.8, right: 0.8 },
         color: {
           top: this.t().glassRimTop,
           bottom: this.t().glassRimBottom,
@@ -219,6 +221,20 @@ export struct LiquidGlassPillButton {
         })
         .margin({ top: 0.8 })
         .hitTestBehavior(HitTestMode.None)
+
+      Row()
+        .width('44%')
+        .height(0.9)
+        .linearGradient({
+          angle: 90,
+          colors: [
+            ['rgba(255, 255, 255, 0.0)', 0.0],
+            [this.t().glassRimBottom, 0.5],
+            ['rgba(255, 255, 255, 0.0)', 1.0]
+          ]
+        })
+        .margin({ top: 56.2 })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .scale({ x: this.isPressed ? 0.96 : 1.0, y: this.isPressed ? 0.96 : 1.0 })
@@ -229,6 +245,7 @@ export struct LiquidGlassPillButton {
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.isPressed = true;
+        feedbackService.tap();
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.isPressed = false;
       }
@@ -287,7 +304,7 @@ export struct GlassDockItem {
       this.isActive
         ? this.t().accentSoftFill
         : (this.isPressed
-          ? (this.t().isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(30, 110, 235, 0.08)')
+          ? (this.t().isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(58, 134, 244, 0.08)')
           : Color.Transparent)
     )
     .border({
@@ -301,8 +318,12 @@ export struct GlassDockItem {
     })
     .enabled(!this.isDisabled)
     .onTouch((event: TouchEvent) => {
+      if (this.isDisabled) {
+        return;
+      }
       if (event.type === TouchType.Down) {
         this.isPressed = true;
+        feedbackService.tap();
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.isPressed = false;
       }
@@ -312,6 +333,77 @@ export struct GlassDockItem {
         this.onTap();
       }
     })
+  }
+}
+
+/**
+ * 通用高通透液态玻璃卡片容器（设置页分组等场景复用）
+ */
+@Component
+export struct LiquidGlassCard {
+  @Prop themeMode: ThemeMode = 'light';
+  @Prop cardRadius: number = 24;
+  @BuilderParam content: () => void;
+
+  private t(): AtelierThemeColors {
+    return getAtelierTheme(this.themeMode);
+  }
+
+  private getMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    const theme = this.t();
+    return buildHarmonyLiquidGlass(
+      uiMaterial.ImmersiveStyle.ULTRA_THIN,
+      theme.glassClearFill,
+      theme.glassLightFeedback,
+      false
+    );
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column() {
+        this.content()
+      }
+      .width('100%')
+      .padding({ left: 18, right: 18, top: 6, bottom: 6 })
+      .borderRadius(this.cardRadius)
+      .backgroundEffect({
+        radius: glassBlurRadius(false),
+        saturation: GLASS_SATURATION,
+        brightness: glassBrightness(this.t()),
+        color: this.t().glassClearFill
+      })
+      .systemMaterial(this.getMaterial())
+      .linearGradient({
+        angle: 180,
+        colors: glassLensStops(this.t())
+      })
+      .border({
+        width: { top: 1.3, bottom: 1.0, left: 0.8, right: 0.8 },
+        color: {
+          top: this.t().glassRimTop,
+          bottom: this.t().glassRimBottom,
+          left: this.t().glassRimSide,
+          right: this.t().glassRimSide
+        }
+      })
+      .shadow({ radius: 26, color: this.t().glassShadow, offsetX: 0, offsetY: 10 })
+
+      Row()
+        .width('58%')
+        .height(1.1)
+        .linearGradient({
+          angle: 90,
+          colors: [
+            ['rgba(255, 255, 255, 0.0)', 0.0],
+            [this.t().glassSpecularPeak, 0.5],
+            ['rgba(255, 255, 255, 0.0)', 1.0]
+          ]
+        })
+        .margin({ top: 0.8 })
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width('100%')
   }
 }
 
@@ -361,22 +453,18 @@ export struct FloatingLiquidGlassDock {
       .padding({ left: 8, right: 8 })
       .borderRadius(AtelierMetrics.PILL_RADIUS)
       .backgroundEffect({
-        radius: 15,
-        saturation: 2.25,
-        brightness: this.t().isDark ? 1.14 : 1.03,
+        radius: glassBlurRadius(false),
+        saturation: GLASS_SATURATION,
+        brightness: glassBrightness(this.t()),
         color: this.t().glassDockFill
       })
       .systemMaterial(this.getMaterial())
       .linearGradient({
         angle: 180,
-        colors: [
-          [this.t().glassGradTop, 0.0],
-          [this.t().glassGradMid, 0.34],
-          [this.t().glassGradBottom, 1.0]
-        ]
+        colors: glassLensStops(this.t())
       })
       .border({
-        width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
+        width: { top: 1.4, bottom: 1.0, left: 0.85, right: 0.85 },
         color: {
           top: this.t().glassRimTop,
           bottom: this.t().glassRimBottom,
@@ -415,6 +503,20 @@ export struct FloatingLiquidGlassDock {
           ]
         })
         .margin({ top: 0.8 })
+        .hitTestBehavior(HitTestMode.None)
+
+      Row()
+        .width('52%')
+        .height(1.0)
+        .linearGradient({
+          angle: 90,
+          colors: [
+            ['rgba(255, 255, 255, 0.0)', 0.0],
+            [this.t().glassRimBottom, 0.5],
+            ['rgba(255, 255, 255, 0.0)', 1.0]
+          ]
+        })
+        .margin({ top: 58.2 })
         .hitTestBehavior(HitTestMode.None)
     }
     .width('90%')

@@ -11,6 +11,7 @@ import {
   getAtelierTheme,
   ThemeMode
 } from '../model/AtelierTheme';
+import { feedbackService } from '../service/FeedbackService';
 
 @Component
 export struct LiquidSlidingSegment {
@@ -85,6 +86,7 @@ export struct LiquidSlidingSegment {
             .onTouch((event: TouchEvent) => {
               if (event.type === TouchType.Down) {
                 this.pressedIdx = idx;
+                feedbackService.tap();
               } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
                 this.pressedIdx = -1;
               }
@@ -212,6 +214,7 @@ export struct LiquidSlidingChipBar {
             .onTouch((event: TouchEvent) => {
               if (event.type === TouchType.Down) {
                 this.pressedIdx = idx;
+                feedbackService.tap();
               } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
                 this.pressedIdx = -1;
               }
@@ -234,6 +237,79 @@ export struct LiquidSlidingChipBar {
       if (w > 10 && Math.abs(w - this.barWidthVp) > 0.5) {
         this.barWidthVp = w;
       }
+    })
+  }
+}
+
+/**
+ * 液态玻璃弹簧开关（按压时滑块横向拉伸，松手弹簧回弹归位）
+ */
+@Component
+export struct LiquidGlassToggle {
+  @Prop isOn: boolean = false;
+  @Prop themeMode: ThemeMode = 'light';
+  onToggle: (next: boolean) => void = () => {};
+
+  @State private isPressed: boolean = false;
+
+  private readonly trackW: number = 54;
+  private readonly trackH: number = 32;
+  private readonly thumbSize: number = 26;
+
+  private t(): AtelierThemeColors {
+    return getAtelierTheme(this.themeMode);
+  }
+
+  private getThumbWidth(): number {
+    return this.isPressed ? this.thumbSize + 6 : this.thumbSize;
+  }
+
+  private getThumbX(): number {
+    const pad = (this.trackH - this.thumbSize) / 2;
+    return this.isOn ? this.trackW - pad - this.getThumbWidth() : pad;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Row()
+        .width(this.getThumbWidth())
+        .height(this.thumbSize)
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .linearGradient({
+          angle: 180,
+          colors: [['#FFFFFF', 0.0], [this.t().isDark ? '#E9E4DA' : '#F2F7FF', 1.0]]
+        })
+        .shadow({ radius: 8, color: 'rgba(0, 0, 0, 0.16)', offsetX: 0, offsetY: 2 })
+        .translate({ x: this.getThumbX(), y: (this.trackH - this.thumbSize) / 2 })
+        .animation({ curve: curves.springMotion(0.32, 0.72) })
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width(this.trackW)
+    .height(this.trackH)
+    .borderRadius(AtelierMetrics.PILL_RADIUS)
+    .backgroundColor(this.isOn ? this.t().accent : this.t().segmentTrackBg)
+    .border({
+      width: { top: 1.0, bottom: 0.7, left: 0.7, right: 0.7 },
+      color: {
+        top: this.isOn ? 'rgba(255, 255, 255, 0.55)' : this.t().segmentTrackBorder,
+        bottom: this.isOn ? this.t().accentDeep : this.t().segmentTrackBorder,
+        left: this.isOn ? 'rgba(255, 255, 255, 0.25)' : this.t().segmentTrackBorder,
+        right: this.isOn ? 'rgba(255, 255, 255, 0.25)' : this.t().segmentTrackBorder
+      }
+    })
+    .shadow(this.isOn
+      ? { radius: 14, color: this.t().accentGlow, offsetX: 0, offsetY: 3 }
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .animation({ duration: 240, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.isPressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.isPressed = false;
+      }
+    })
+    .onClick(() => {
+      this.onToggle(!this.isOn);
     })
   }
 }
@@ -297,6 +373,7 @@ export struct SpringPillButton {
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.isPressed = true;
+        feedbackService.tap();
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.isPressed = false;
       }

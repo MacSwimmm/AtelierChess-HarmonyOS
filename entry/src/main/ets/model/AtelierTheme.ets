@@ -66,7 +66,9 @@ export interface AtelierThemeColors {
   glassDockFill: string;
   glassSheetFill: string;
   glassGradTop: string;
+  glassGradUpper: string;
   glassGradMid: string;
+  glassGradLower: string;
   glassGradBottom: string;
   glassRimTop: string;
   glassRimBottom: string;
@@ -109,29 +111,29 @@ export const LIGHT_THEME: AtelierThemeColors = {
   mode: 'light',
   isDark: false,
 
-  canvasBg: '#78B7F3',
-  heroTitleColor: '#FFFFFF',
-  heroSubtitleColor: 'rgba(255, 255, 255, 0.92)',
-  heroTagColor: '#E6FAFF',
-  inkPrimary: '#173557',
-  inkMuted: '#52769E',
-  inkSubtle: 'rgba(74, 110, 152, 0.62)',
+  canvasBg: '#F7FAFF',
+  heroTitleColor: '#0C2344',
+  heroSubtitleColor: 'rgba(20, 52, 96, 0.60)',
+  heroTagColor: '#3684F6',
+  inkPrimary: '#0E2647',
+  inkMuted: '#587498',
+  inkSubtle: 'rgba(78, 108, 148, 0.54)',
 
-  accent: '#3C8EF2',
-  accentBright: '#66AEFC',
-  accentDeep: '#2A76DC',
+  accent: '#3684F6',
+  accentBright: '#64AAFF',
+  accentDeep: '#2164D6',
   accentTextOnFill: '#FFFFFF',
-  accentGlow: 'rgba(60, 142, 242, 0.24)',
-  accentSoftFill: 'rgba(60, 142, 242, 0.10)',
-  accentSoftBorder: 'rgba(60, 142, 242, 0.26)',
+  accentGlow: 'rgba(54, 132, 246, 0.25)',
+  accentSoftFill: 'rgba(54, 132, 246, 0.08)',
+  accentSoftBorder: 'rgba(54, 132, 246, 0.22)',
 
-  boardLight: '#FAFDFF',
-  boardDark: '#CBE1F6',
-  boardFrameBg: 'rgba(255, 255, 255, 0.72)',
-  boardRimTop: 'rgba(255, 255, 255, 0.96)',
-  boardRimBottom: 'rgba(110, 174, 246, 0.24)',
-  boardRimSide: 'rgba(255, 255, 255, 0.78)',
-  boardShadow: 'rgba(34, 92, 168, 0.13)',
+  boardLight: '#FFFFFF',
+  boardDark: '#D8E7F9',
+  boardFrameBg: 'rgba(255, 255, 255, 0.88)',
+  boardRimTop: 'rgba(255, 255, 255, 1.0)',
+  boardRimBottom: 'rgba(130, 178, 242, 0.30)',
+  boardRimSide: 'rgba(255, 255, 255, 0.90)',
+  boardShadow: 'rgba(38, 88, 160, 0.13)',
   boardSelected: 'rgba(60, 142, 242, 0.28)',
   boardLastFrom: 'rgba(60, 142, 242, 0.11)',
   boardLastTo: 'rgba(60, 142, 242, 0.22)',
@@ -155,42 +157,44 @@ export const LIGHT_THEME: AtelierThemeColors = {
 
   checkStamp: '#E04D5B',
 
-  glassClearFill: 'rgba(255, 255, 255, 0.12)',
-  glassClearPressed: 'rgba(255, 255, 255, 0.24)',
-  glassDockFill: 'rgba(255, 255, 255, 0.14)',
-  glassSheetFill: 'rgba(246, 251, 255, 0.52)',
-  glassGradTop: 'rgba(255, 255, 255, 0.26)',
-  glassGradMid: 'rgba(255, 255, 255, 0.02)',
-  glassGradBottom: 'rgba(220, 242, 255, 0.10)',
-  glassRimTop: 'rgba(255, 255, 255, 0.96)',
-  glassRimBottom: 'rgba(255, 255, 255, 0.56)',
-  glassRimSide: 'rgba(255, 255, 255, 0.62)',
+  glassClearFill: 'rgba(255, 255, 255, 0.03)',
+  glassClearPressed: 'rgba(255, 255, 255, 0.16)',
+  glassDockFill: 'rgba(255, 255, 255, 0.04)',
+  glassSheetFill: 'rgba(252, 254, 255, 0.36)',
+  glassGradTop: 'rgba(255, 255, 255, 0.28)',
+  glassGradUpper: 'rgba(255, 255, 255, 0.04)',
+  glassGradMid: 'rgba(255, 255, 255, 0.0)',
+  glassGradLower: 'rgba(236, 246, 255, 0.02)',
+  glassGradBottom: 'rgba(255, 255, 255, 0.18)',
+  glassRimTop: 'rgba(255, 255, 255, 1.0)',
+  glassRimBottom: 'rgba(255, 255, 255, 0.76)',
+  glassRimSide: 'rgba(255, 255, 255, 0.50)',
   glassSpecularPeak: 'rgba(255, 255, 255, 1.0)',
-  glassShadow: 'rgba(34, 92, 168, 0.11)',
-  glassLightFeedback: '#D8F5FF',
-  scrimColor: 'rgba(34, 82, 146, 0.18)',
+  glassShadow: 'rgba(38, 92, 168, 0.09)',
+  glassLightFeedback: '#ECF7FF',
+  scrimColor: 'rgba(18, 46, 94, 0.12)',
 
-  segmentTrackBg: 'rgba(255, 255, 255, 0.18)',
-  segmentTrackBorder: 'rgba(255, 255, 255, 0.72)',
-  segmentCompactThumbBg: 'rgba(255, 255, 255, 0.86)',
-  segmentCompactThumbText: '#2A76DC',
-  chipIdleBg: 'rgba(255, 255, 255, 0.14)',
-  chipActiveBg: 'rgba(255, 255, 255, 0.72)',
-  chipActiveGradTop: 'rgba(255, 255, 255, 0.94)',
-  chipActiveGradBottom: 'rgba(232, 246, 255, 0.58)',
+  segmentTrackBg: 'rgba(30, 80, 150, 0.05)',
+  segmentTrackBorder: 'rgba(255, 255, 255, 0.86)',
+  segmentCompactThumbBg: 'rgba(255, 255, 255, 0.94)',
+  segmentCompactThumbText: '#2468D8',
+  chipIdleBg: 'rgba(30, 80, 150, 0.04)',
+  chipActiveBg: 'rgba(255, 255, 255, 0.80)',
+  chipActiveGradTop: 'rgba(255, 255, 255, 0.98)',
+  chipActiveGradBottom: 'rgba(236, 246, 255, 0.66)',
   chipActiveBorderTop: 'rgba(255, 255, 255, 1.0)',
-  chipActiveBorderOther: 'rgba(96, 166, 245, 0.34)',
-  chipActiveText: '#2A76DC',
-  chipActiveShadow: 'rgba(60, 142, 242, 0.16)',
+  chipActiveBorderOther: 'rgba(96, 160, 240, 0.30)',
+  chipActiveText: '#2468D8',
+  chipActiveShadow: 'rgba(58, 134, 244, 0.16)',
 
-  pillGlassBg: 'rgba(255, 255, 255, 0.34)',
-  pillGlassPressed: 'rgba(255, 255, 255, 0.56)',
-  pillGlassBorder: 'rgba(255, 255, 255, 0.88)',
-  pillGlassShadow: 'rgba(34, 92, 168, 0.08)',
+  pillGlassBg: 'rgba(255, 255, 255, 0.40)',
+  pillGlassPressed: 'rgba(255, 255, 255, 0.64)',
+  pillGlassBorder: 'rgba(255, 255, 255, 0.95)',
+  pillGlassShadow: 'rgba(40, 96, 170, 0.08)',
 
-  evalTrackBg: 'rgba(34, 82, 146, 0.12)',
-  sheetHandleColor: 'rgba(82, 118, 158, 0.28)',
-  promoTileBg: 'rgba(255, 255, 255, 0.46)'
+  evalTrackBg: 'rgba(30, 80, 150, 0.10)',
+  sheetHandleColor: 'rgba(80, 112, 152, 0.26)',
+  promoTileBg: 'rgba(255, 255, 255, 0.52)'
 };
 
 /**
@@ -246,16 +250,18 @@ export const DARK_THEME: AtelierThemeColors = {
 
   checkStamp: '#E05A5A',
 
-  glassClearFill: 'rgba(255, 255, 255, 0.04)',
-  glassClearPressed: 'rgba(255, 255, 255, 0.12)',
-  glassDockFill: 'rgba(255, 255, 255, 0.04)',
-  glassSheetFill: 'rgba(18, 23, 34, 0.56)',
-  glassGradTop: 'rgba(255, 255, 255, 0.12)',
-  glassGradMid: 'rgba(255, 255, 255, 0.01)',
-  glassGradBottom: 'rgba(228, 192, 99, 0.05)',
-  glassRimTop: 'rgba(255, 255, 255, 0.62)',
-  glassRimBottom: 'rgba(228, 192, 99, 0.34)',
-  glassRimSide: 'rgba(255, 255, 255, 0.18)',
+  glassClearFill: 'rgba(255, 255, 255, 0.018)',
+  glassClearPressed: 'rgba(255, 255, 255, 0.09)',
+  glassDockFill: 'rgba(255, 255, 255, 0.022)',
+  glassSheetFill: 'rgba(14, 19, 30, 0.42)',
+  glassGradTop: 'rgba(255, 255, 255, 0.15)',
+  glassGradUpper: 'rgba(255, 255, 255, 0.02)',
+  glassGradMid: 'rgba(255, 255, 255, 0.0)',
+  glassGradLower: 'rgba(228, 192, 99, 0.01)',
+  glassGradBottom: 'rgba(228, 192, 99, 0.08)',
+  glassRimTop: 'rgba(255, 255, 255, 0.78)',
+  glassRimBottom: 'rgba(228, 192, 99, 0.46)',
+  glassRimSide: 'rgba(255, 255, 255, 0.22)',
   glassSpecularPeak: 'rgba(255, 255, 255, 0.88)',
   glassShadow: 'rgba(0, 0, 0, 0.50)',
   glassLightFeedback: '#EFCE78',
@@ -288,6 +294,32 @@ export function getAtelierTheme(mode: ThemeMode): AtelierThemeColors {
   return mode === 'dark' ? DARK_THEME : LIGHT_THEME;
 }
 
+/**
+ * 光学液态玻璃菲涅尔折射渐变：仅在极窄上下边缘呈现镜面反光与底部焦散回光，中间 75% 完全晶莹通透
+ */
+export function glassLensStops(theme: AtelierThemeColors): [ResourceColor, number][] {
+  return [
+    [theme.glassGradTop, 0.0],
+    [theme.glassGradUpper, 0.10],
+    [theme.glassGradMid, 0.45],
+    [theme.glassGradLower, 0.86],
+    [theme.glassGradBottom, 1.0]
+  ];
+}
+
+/**
+ * 统一的高通透光学折射参数：超低模糊半径清晰透出底层流动海浪与色彩，高饱和 + 微提亮增强水晶质感
+ */
+export function glassBlurRadius(isSheet: boolean): number {
+  return isSheet ? 16 : 7;
+}
+
+export function glassBrightness(theme: AtelierThemeColors): number {
+  return theme.isDark ? 1.12 : 1.07;
+}
+
+export const GLASS_SATURATION: number = 2.05;
+
 export class AtelierMetrics {
   static readonly CARD_RADIUS: number = 16;
   static readonly BOARD_RADIUS: number = 18;
@@ -301,10 +333,12 @@ export class AtelierMetrics {
 
 /**
  * 构建鸿蒙 API 26 原生沉静光感液态玻璃材质（ImmersiveMaterial）
+ * 注：不传入 materialColor（保持 undefined）避免叠混雾白纯色，呈现最通透的原生光学玻璃折射；
+ * applyShadow=false 交由组件自定义通透微蓝/暖金环境阴影承托，避免浅色主题底部发灰。
  */
 export function buildHarmonyLiquidGlass(
   style: uiMaterial.ImmersiveStyle,
-  tintColor: string,
+  _tintColor: string,
   lightFeedbackColor: string,
   interactive: boolean
 ): uiMaterial.ImmersiveMaterial | undefined {
@@ -312,9 +346,8 @@ export function buildHarmonyLiquidGlass(
     if (uiMaterial.isImmersiveMaterialSupported()) {
       return new uiMaterial.ImmersiveMaterial({
         style: style,
-        materialColor: tintColor,
         colorInvert: false,
-        applyShadow: true,
+        applyShadow: false,
         interactive: interactive,
         lightEffect: {
           color: lightFeedbackColor

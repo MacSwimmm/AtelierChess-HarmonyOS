@@ -41,6 +41,7 @@ export struct ChessBoardCanvas {
   @Prop @Watch('onPropsChanged') boardVersion: number = 0;
 
   onSquareTap: (row: number, col: number) => void = () => {};
+  onPieceLanded: (isCapture: boolean) => void = () => {};
 
   private t(): AtelierThemeColors {
     return getAtelierTheme(this.themeMode);
@@ -286,6 +287,8 @@ export struct ChessBoardCanvas {
         if (gen !== this.animGeneration) {
           return;
         }
+        // 棋子触盘瞬间：“哒”声 + 同步触感（与涟漪帧对齐）
+        this.onPieceLanded(move.captured !== undefined);
         this.rippleX = endX;
         this.rippleY = endY;
         this.rippleScale = 0.42;

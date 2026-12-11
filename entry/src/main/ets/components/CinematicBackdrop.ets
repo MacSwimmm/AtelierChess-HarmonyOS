@@ -72,20 +72,20 @@ export struct CinematicBackdrop {
       ];
     }
     if (this.variant === 'home') {
-      // 晴澜首页：更淡雅清透的天青晨蓝 → 冰雾粉蓝 → 珍珠水白
+      // 晴澜首页：高亮珍珠白瓷感 → 晨曦淡冰蓝 → 纯净乳白（通透高级留白）
       return [
-        ['#6AAEF0', 0.0],
-        ['#95CAF8', 0.32],
-        ['#C8E4FD', 0.66],
-        ['#F2F8FF', 1.0]
+        ['#DCEBFF', 0.0],
+        ['#ECF3FF', 0.28],
+        ['#F7FAFF', 0.62],
+        ['#FFFFFF', 1.0]
       ];
     }
-    // 晴澜对弈舞台：清透冰雾浅蓝白，柔和承托棋盘与底部液态玻璃
+    // 晴澜对弈舞台：明净雪瓷白底，微泛淡蓝紫珍珠光泽，让棋盘与透明玻璃极度通透高级
     return [
-      ['#EAF4FF', 0.0],
-      ['#F8FCFF', 0.38],
-      ['#F1F8FF', 0.74],
-      ['#D8ECFD', 1.0]
+      ['#F5F8FF', 0.0],
+      ['#FFFFFF', 0.36],
+      ['#F9FAFF', 0.72],
+      ['#EDF3FE', 1.0]
     ];
   }
 
@@ -242,15 +242,15 @@ export struct CinematicBackdrop {
       fill.addColorStop(0.42, 'rgba(28, 44, 78, 0.18)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
     } else if (this.variant === 'home') {
-      // 清透浅冰蓝 → 淡薰衣草雾紫 → 水光柔蓝过渡
-      fill.addColorStop(0.0, 'rgba(226, 249, 255, 0.42)');
-      fill.addColorStop(0.30, 'rgba(154, 204, 250, 0.36)');
-      fill.addColorStop(0.66, 'rgba(176, 188, 246, 0.28)');
-      fill.addColorStop(1.0, 'rgba(150, 200, 248, 0.06)');
+      // 珍珠幻彩：晨光蓝 → 雾薰衣草 → 极淡蜜桃粉（高级渐变丝绸）
+      fill.addColorStop(0.0, 'rgba(176, 214, 255, 0.52)');
+      fill.addColorStop(0.34, 'rgba(160, 196, 255, 0.40)');
+      fill.addColorStop(0.68, 'rgba(198, 188, 252, 0.30)');
+      fill.addColorStop(1.0, 'rgba(255, 220, 234, 0.12)');
     } else {
-      fill.addColorStop(0.0, 'rgba(182, 222, 254, 0.20)');
-      fill.addColorStop(0.50, 'rgba(180, 196, 246, 0.14)');
-      fill.addColorStop(1.0, 'rgba(146, 198, 248, 0.04)');
+      fill.addColorStop(0.0, 'rgba(196, 222, 255, 0.30)');
+      fill.addColorStop(0.50, 'rgba(206, 200, 252, 0.20)');
+      fill.addColorStop(1.0, 'rgba(255, 226, 238, 0.08)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
@@ -261,8 +261,8 @@ export struct CinematicBackdrop {
     ctx.bezierCurveTo(w * 0.28, h * 0.48, w * 0.62, h * 0.12, w, h * 0.22);
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(228, 192, 99, 0.28)'
-      : 'rgba(246, 252, 255, 0.78)';
-    ctx.lineWidth = this.themeMode === 'dark' ? 1.8 : 2.4;
+      : 'rgba(255, 255, 255, 0.96)';
+    ctx.lineWidth = this.themeMode === 'dark' ? 1.8 : 2.6;
     ctx.stroke();
   }
 
@@ -291,14 +291,14 @@ export struct CinematicBackdrop {
       fill.addColorStop(0.48, 'rgba(84, 128, 198, 0.16)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
     } else if (this.variant === 'home') {
-      fill.addColorStop(0.0, 'rgba(176, 218, 254, 0.34)');
-      fill.addColorStop(0.38, 'rgba(184, 194, 246, 0.26)');
-      fill.addColorStop(0.74, 'rgba(122, 184, 246, 0.30)');
-      fill.addColorStop(1.0, 'rgba(232, 246, 255, 0.14)');
+      fill.addColorStop(0.0, 'rgba(150, 198, 255, 0.42)');
+      fill.addColorStop(0.38, 'rgba(186, 182, 250, 0.30)');
+      fill.addColorStop(0.74, 'rgba(132, 186, 252, 0.32)');
+      fill.addColorStop(1.0, 'rgba(255, 255, 255, 0.18)');
     } else {
-      fill.addColorStop(0.0, 'rgba(146, 204, 252, 0.20)');
-      fill.addColorStop(0.55, 'rgba(174, 192, 244, 0.16)');
-      fill.addColorStop(1.0, 'rgba(126, 188, 248, 0.12)');
+      fill.addColorStop(0.0, 'rgba(160, 206, 255, 0.26)');
+      fill.addColorStop(0.55, 'rgba(190, 186, 250, 0.20)');
+      fill.addColorStop(1.0, 'rgba(140, 194, 252, 0.16)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
@@ -309,8 +309,8 @@ export struct CinematicBackdrop {
     ctx.bezierCurveTo(w * 0.34, h * 0.18, w * 0.68, h * 0.54, w, h * 0.24);
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(243, 239, 232, 0.22)'
-      : 'rgba(255, 255, 255, 0.80)';
-    ctx.lineWidth = this.themeMode === 'dark' ? 1.4 : 2.2;
+      : 'rgba(255, 255, 255, 0.95)';
+    ctx.lineWidth = this.themeMode === 'dark' ? 1.4 : 2.4;
     ctx.stroke();
   }
 
@@ -349,14 +349,14 @@ export struct CinematicBackdrop {
       fill.addColorStop(0.76, 'rgba(28, 46, 82, 0.14)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.04)');
     } else if (this.variant === 'home') {
-      fill.addColorStop(0.0, 'rgba(170, 226, 255, 0.36)');
-      fill.addColorStop(0.36, 'rgba(126, 192, 248, 0.30)');
-      fill.addColorStop(0.72, 'rgba(170, 188, 246, 0.24)');
-      fill.addColorStop(1.0, 'rgba(226, 244, 255, 0.12)');
+      fill.addColorStop(0.0, 'rgba(160, 212, 255, 0.46)');
+      fill.addColorStop(0.36, 'rgba(128, 184, 255, 0.36)');
+      fill.addColorStop(0.72, 'rgba(192, 184, 252, 0.28)');
+      fill.addColorStop(1.0, 'rgba(240, 246, 255, 0.16)');
     } else {
-      fill.addColorStop(0.0, 'rgba(154, 218, 254, 0.24)');
-      fill.addColorStop(0.45, 'rgba(130, 190, 248, 0.20)');
-      fill.addColorStop(1.0, 'rgba(176, 206, 248, 0.08)');
+      fill.addColorStop(0.0, 'rgba(164, 214, 255, 0.30)');
+      fill.addColorStop(0.45, 'rgba(146, 196, 255, 0.24)');
+      fill.addColorStop(1.0, 'rgba(204, 196, 252, 0.12)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
@@ -370,8 +370,8 @@ export struct CinematicBackdrop {
     }
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(243, 239, 232, 0.32)'
-      : 'rgba(255, 255, 255, 0.84)';
-    ctx.lineWidth = this.themeMode === 'dark' ? 1.5 : 2.2;
+      : 'rgba(255, 255, 255, 0.95)';
+    ctx.lineWidth = this.themeMode === 'dark' ? 1.5 : 2.4;
     ctx.stroke();
 
     // 3. 错相折射水光波纹丝（在底部液态玻璃后方制造灵动焦散）
@@ -385,11 +385,11 @@ export struct CinematicBackdrop {
       ribbonGrad.addColorStop(0.68, 'rgba(126, 178, 244, 0.40)');
       ribbonGrad.addColorStop(1.0, 'rgba(126, 178, 244, 0.05)');
     } else {
-      ribbonGrad.addColorStop(0.0, 'rgba(116, 196, 250, 0.06)');
-      ribbonGrad.addColorStop(0.30, 'rgba(98, 176, 248, 0.36)');
-      ribbonGrad.addColorStop(0.58, 'rgba(164, 184, 246, 0.30)');
-      ribbonGrad.addColorStop(0.82, 'rgba(112, 214, 248, 0.34)');
-      ribbonGrad.addColorStop(1.0, 'rgba(112, 214, 248, 0.06)');
+      ribbonGrad.addColorStop(0.0, 'rgba(120, 186, 255, 0.06)');
+      ribbonGrad.addColorStop(0.30, 'rgba(110, 172, 255, 0.34)');
+      ribbonGrad.addColorStop(0.58, 'rgba(180, 168, 250, 0.30)');
+      ribbonGrad.addColorStop(0.82, 'rgba(255, 190, 214, 0.26)');
+      ribbonGrad.addColorStop(1.0, 'rgba(255, 190, 214, 0.06)');
     }
     ctx.beginPath();
     ctx.moveTo(0, causticY(0));
@@ -426,7 +426,7 @@ export struct CinematicBackdrop {
     // 双重细光环
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(228, 192, 99, 0.24)'
-      : 'rgba(220, 248, 255, 0.48)';
+      : 'rgba(80, 140, 230, 0.30)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(0, 0, 54, 0, Math.PI * 2);
@@ -434,7 +434,7 @@ export struct CinematicBackdrop {
 
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(243, 239, 232, 0.12)'
-      : 'rgba(255, 255, 255, 0.24)';
+      : 'rgba(150, 140, 240, 0.18)';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.arc(0, 0, 68, 0, Math.PI * 2);
@@ -464,16 +464,16 @@ export struct CinematicBackdrop {
       fillGrad.addColorStop(0.55, 'rgba(243, 239, 232, 0.08)');
       fillGrad.addColorStop(1, 'rgba(20, 24, 33, 0.02)');
     } else {
-      fillGrad.addColorStop(0, 'rgba(224, 249, 255, 0.72)');
-      fillGrad.addColorStop(0.55, 'rgba(168, 224, 255, 0.28)');
-      fillGrad.addColorStop(1, 'rgba(255, 255, 255, 0.10)');
+      fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      fillGrad.addColorStop(0.55, 'rgba(196, 220, 255, 0.52)');
+      fillGrad.addColorStop(1, 'rgba(210, 200, 255, 0.24)');
     }
     ctx.fillStyle = fillGrad;
     ctx.fill();
 
     ctx.strokeStyle = this.themeMode === 'dark'
       ? 'rgba(228, 192, 99, 0.56)'
-      : 'rgba(232, 250, 255, 0.84)';
+      : 'rgba(76, 138, 232, 0.58)';
     ctx.lineWidth = 1.9;
     ctx.stroke();
 

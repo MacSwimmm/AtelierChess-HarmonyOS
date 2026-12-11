@@ -5,6 +5,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { feedbackService } from '../service/FeedbackService';
 
 const DOMAIN = 0x3200;
 
@@ -17,10 +18,13 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       hilog.error(DOMAIN, 'AtelierChess', 'setColorMode failed: %{public}s', JSON.stringify(err));
     }
+    // 初始化触感马达与落子音效（预加载 SoundPool，读取振动/音效开关）
+    feedbackService.init(this.context);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onCreate');
   }
 
   onDestroy(): void {
+    feedbackService.release();
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onDestroy');
   }
 
@@ -30,8 +34,8 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          // 初始进入晴澜首页（顶部为清澈蔚蓝天空），状态栏使用洁净亮白文字
-          this.applyStatusBarContentColor('#FFFFFF');
+          // 初始进入晴澜首页（明亮珍珠白晨光背景），状态栏使用深邃冷灰蓝文字
+          this.applyStatusBarContentColor('#0E2440');
 
           // 将状态栏颜色切换能力挂载至 AppStorage，供页面切换深浅主题/页面时实时联动
           AppStorage.setOrCreate<(contentColor: string) => void>('updateStatusBarColor', (color: string) => {

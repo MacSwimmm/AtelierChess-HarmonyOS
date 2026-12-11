@@ -1,6 +1,6 @@
 /**
  * 双主题自适应丝滑液态弹性交互控件库（HarmonyOS Spring Motion）
- * 1. LiquidSlidingSegment：弹簧滑动液态分段器（支持晴澜浅色 & 影金暗色）
+ * 1. LiquidSlidingSegment：弹簧滑动液态分段器（支持素影浅色 & 影金暗色）
  * 2. LiquidSlidingChipBar：五档棋力晶透玻璃光环丝滑横移
  * 3. SpringPillButton：全圆角弹簧压感按钮
  */
@@ -277,7 +277,7 @@ export struct LiquidGlassToggle {
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .linearGradient({
           angle: 180,
-          colors: [['#FFFFFF', 0.0], [this.t().isDark ? '#E9E4DA' : '#F2F7FF', 1.0]]
+          colors: [['#FFFFFF', 0.0], [this.t().isDark ? '#E9E4DA' : '#F2F3EE', 1.0]]
         })
         .shadow({ radius: 8, color: 'rgba(0, 0, 0, 0.16)', offsetX: 0, offsetY: 2 })
         .translate({ x: this.getThumbX(), y: (this.trackH - this.thumbSize) / 2 })

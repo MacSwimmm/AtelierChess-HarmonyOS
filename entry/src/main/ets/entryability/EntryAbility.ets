@@ -1,6 +1,6 @@
 /**
  * Atelier Chess 应用主 Ability
- * 支持「晴澜浅色 / 影金暗色」双主题实时联动系统状态栏文字颜色与全屏安全区。
+ * 支持「素影浅色 / 影金暗色」双主题实时联动系统状态栏文字颜色与全屏安全区。
  */
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -34,8 +34,8 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          // 初始进入晴澜首页（明亮珍珠白晨光背景），状态栏使用深邃冷灰蓝文字
-          this.applyStatusBarContentColor('#0E2440');
+          // 初始进入素影日光首页（石灰华建筑摄影背景），状态栏使用深玄武岩松柏文字
+          this.applyStatusBarContentColor('#1D221F');
 
           // 将状态栏颜色切换能力挂载至 AppStorage，供页面切换深浅主题/页面时实时联动
           AppStorage.setOrCreate<(contentColor: string) => void>('updateStatusBarColor', (color: string) => {

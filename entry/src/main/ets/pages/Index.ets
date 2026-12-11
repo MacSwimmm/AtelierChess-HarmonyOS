@@ -1,17 +1,19 @@
 /**
  * Atelier Chess（格弈）主页面
  * 双主题体系：
- * - 晴澜（Light · Cerulean Silk）：蔚蓝/冰青/柔紫流动丝绸海浪 + 浅色晶透液态玻璃
+ * - 素影（Light · Sunlit Atelier）：日光石灰华建筑摄影舞台 + 深松柏青单一强调色 + 三层高透光学液态玻璃
  * - 影金（Dark · Midnight Gold）：Cinematic 电影暗场暖金极光丝浪 + 暗场高通透液态玻璃
  * 核心能力：原生 Stockfish 11 C++ 引擎人机对弈 + 同机双人面对面 180° 对弈 + GPU 零卡顿落盘动画 + 弹簧滑动交互。
  */
-import { curves, display, uiMaterial, window } from '@kit.ArkUI';
+import { ConfigurationConstant } from '@kit.AbilityKit';
+import { curves, display, window } from '@kit.ArkUI';
 import { ChessBoardCanvas } from '../components/ChessBoardCanvas';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
 import {
   CinematicGoldButton,
   FloatingLiquidGlassDock,
   GlassDockAction,
+  GlassOpticalRim,
   LiquidGlassCard,
   LiquidGlassPillButton
 } from '../components/LiquidGlassDock';
@@ -40,12 +42,10 @@ import { stockfishService } from '../engine/StockfishService';
 import {
   AtelierMetrics,
   AtelierThemeColors,
-  buildHarmonyLiquidGlass,
   getAtelierTheme,
-  GLASS_SATURATION,
   glassBlurRadius,
   glassBrightness,
-  glassLensStops,
+  glassSaturation,
   ThemeMode
 } from '../model/AtelierTheme';
 import { feedbackService } from '../service/FeedbackService';
@@ -128,7 +128,7 @@ struct Index {
   private readonly difficultyLabels: string[] = AI_DIFFICULTY_PRESETS.map((p: AiDifficultyPreset) => p.label);
   private readonly sideLabels: string[] = ['执白', '执黑'];
   private readonly modeLabels: string[] = ['人机 Stockfish', '同机双人 2P'];
-  private readonly themeLabels: string[] = ['☼ 晴澜浅色', '☾ 影金暗色'];
+  private readonly themeLabels: string[] = ['☼ 素影浅色', '☾ 影金暗色'];
 
   // 响应式棋盘尺寸
   @State private boardSizeVp: number = 344;
@@ -136,26 +136,6 @@ struct Index {
 
   private t(): AtelierThemeColors {
     return getAtelierTheme(this.themeMode);
-  }
-
-  private getCardGlassMaterial(): uiMaterial.ImmersiveMaterial | undefined {
-    const theme = this.t();
-    return buildHarmonyLiquidGlass(
-      uiMaterial.ImmersiveStyle.ULTRA_THIN,
-      theme.glassClearFill,
-      theme.glassLightFeedback,
-      false
-    );
-  }
-
-  private getSheetGlassMaterial(): uiMaterial.ImmersiveMaterial | undefined {
-    const theme = this.t();
-    return buildHarmonyLiquidGlass(
-      uiMaterial.ImmersiveStyle.ULTRA_THIN,
-      theme.glassSheetFill,
-      theme.glassLightFeedback,
-      false
-    );
   }
 
   aboutToAppear(): void {
@@ -166,11 +146,20 @@ struct Index {
   }
 
   private syncStatusBarColor(): void {
-    // 晴澜浅色全局明亮底 → 深色状态栏文字；影金暗色 → 暖白文字
-    const contentColor = this.themeMode === 'dark' ? '#F3EFE8' : '#0E2440';
+    // 素影日光底 → 深玄武岩松柏文字；影金暗场 → 暖白文字
+    const contentColor = this.themeMode === 'dark' ? '#F3EFE8' : '#1D221F';
     try {
       const hostCtx = this.getUIContext().getHostContext();
       if (hostCtx) {
+        try {
+          hostCtx.getApplicationContext().setColorMode(
+            this.themeMode === 'dark'
+              ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
+              : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
+          );
+        } catch (_cmErr) {
+          // 忽略预览器不支持动态切换 ColorMode
+        }
         window.getLastWindow(hostCtx).then((win: window.Window) => {
           win.setWindowSystemBarProperties({
             statusBarColor: '#00000000',
@@ -677,38 +666,40 @@ struct Index {
 
         Blank()
 
-        // 深浅双主题一键切换液态玻璃胶囊（弹簧按压手感）
-        Row({ space: 6 }) {
-          Text(this.themeMode === 'light' ? '☼' : '☾')
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().accent)
-          Text(this.themeMode === 'light' ? '晴澜' : '影金')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().inkPrimary)
-            .letterSpacing(0.8)
-        }
-        .height(34)
-        .padding({ left: 13, right: 14 })
-        .borderRadius(AtelierMetrics.PILL_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(false),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.themeBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
-        })
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
+        // 深浅双主题一键切换高透液态玻璃胶囊
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 6 }) {
+            Text(this.themeMode === 'light' ? '☼' : '☾')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().accent)
+            Text(this.themeMode === 'light' ? '素影' : '影金')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+              .letterSpacing(0.8)
           }
-        })
-        .shadow({ radius: 16, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 5 })
+          .width('100%')
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.themeBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '62%',
+            causticWidth: '42%'
+          })
+        }
+        .width(80)
+        .height(36)
         .scale({ x: this.themeBtnPressed ? 0.92 : 1.0, y: this.themeBtnPressed ? 0.92 : 1.0 })
         .animation({
           duration: this.themeBtnPressed ? 90 : 360,
@@ -726,34 +717,35 @@ struct Index {
           this.toggleTheme();
         })
 
-        // 设置入口（液态玻璃圆形按钮）
+        // 设置入口（高透液态玻璃圆形按钮）
         Stack({ alignContent: Alignment.Center }) {
-          Text('⚙')
-            .fontSize(17)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().inkPrimary)
-        }
-        .width(34)
-        .height(34)
-        .margin({ left: 8 })
-        .borderRadius(AtelierMetrics.PILL_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(false),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.gearBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
-        })
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
+          Stack({ alignContent: Alignment.Center }) {
+            Text('⚙')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
           }
-        })
-        .shadow({ radius: 16, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 5 })
+          .width(36)
+          .height(36)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.gearBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '56%',
+            causticWidth: '40%'
+          })
+        }
+        .width(36)
+        .height(36)
+        .margin({ left: 8 })
         .scale({ x: this.gearBtnPressed ? 0.90 : 1.0, y: this.gearBtnPressed ? 0.90 : 1.0 })
         .animation({
           duration: this.gearBtnPressed ? 90 : 360,
@@ -772,44 +764,44 @@ struct Index {
         })
       }
       .width('100%')
-      .padding({ left: 28, right: 22, top: this.getTopSafeVp() + 24 })
+      .padding({ left: 24, right: 24, top: this.getTopSafeVp() + 20 })
 
-      // 首页主标题区（晴澜态为锁屏灵感冰青微光白字，影金态为电影暖白字）
-      Column({ space: 10 }) {
+      // 首页主标题区（遵循沉浸摄影排版纪律：54vp Medium、-0.02em 字距、克制无多余发光）
+      Column({ space: 8 }) {
         Text('Atelier\nChess')
-          .fontSize(50)
+          .fontSize(54)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.t().heroTitleColor)
-          .lineHeight(52)
-          .letterSpacing(-1.2)
-          .textShadow(
-            this.themeMode === 'light'
-              ? { radius: 18, color: 'rgba(58, 134, 244, 0.16)', offsetX: 0, offsetY: 4 }
-              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-          )
+          .lineHeight(56)
+          .letterSpacing(-1.1)
 
         Text('纯粹对弈')
           .fontSize(14)
           .fontWeight(FontWeight.Regular)
           .fontColor(this.t().heroSubtitleColor)
-          .letterSpacing(2.2)
+          .letterSpacing(2.4)
           .margin({ top: 4 })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 28, right: 28, top: 12 })
+      .padding({ left: 24, right: 24, top: 16 })
 
       Blank()
 
-      // 底部悬浮控制群（漂浮在丝绸海浪波峰之上）
+      // 底部悬浮控制群（漂浮在日光石灰华叶影之上，透过三层光学玻璃清晰折射石材与光影）
       Column({ space: 14 }) {
-        // 1. 高通透液态玻璃设置卡片
-        Stack({ alignContent: Alignment.Top }) {
+        // 1. 高透光学液态玻璃设置卡片
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: 20,
+          padH: 18,
+          padV: 14
+        }) {
           Column({ space: 12 }) {
             Row() {
               Text('STOCKFISH 11')
-                .fontSize(10.5)
-                .fontWeight(FontWeight.Bold)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.t().accent)
                 .letterSpacing(2.0)
 
@@ -840,45 +832,7 @@ struct Index {
             })
           }
           .width('100%')
-          .padding({ left: 18, right: 18, top: 14, bottom: 14 })
-          .borderRadius(22)
-          .backgroundEffect({
-            radius: glassBlurRadius(false),
-            saturation: GLASS_SATURATION,
-            brightness: glassBrightness(this.t()),
-            color: this.t().glassClearFill
-          })
-          .systemMaterial(this.getCardGlassMaterial())
-          .linearGradient({
-            angle: 180,
-            colors: glassLensStops(this.t())
-          })
-          .border({
-            width: { top: 1.3, bottom: 0.9, left: 0.9, right: 0.9 },
-            color: {
-              top: this.t().glassRimTop,
-              bottom: this.t().glassRimBottom,
-              left: this.t().glassRimSide,
-              right: this.t().glassRimSide
-            }
-          })
-          .shadow({ radius: 28, color: this.t().glassShadow, offsetX: 0, offsetY: 12 })
-
-          Row()
-            .width('56%')
-            .height(1.1)
-            .linearGradient({
-              angle: 90,
-              colors: [
-                ['rgba(255, 255, 255, 0.0)', 0.0],
-                [this.t().glassSpecularPeak, 0.5],
-                ['rgba(255, 255, 255, 0.0)', 1.0]
-              ]
-            })
-            .margin({ top: 0.8 })
-            .hitTestBehavior(HitTestMode.None)
         }
-        .width('100%')
 
         // 2. 主行动按钮（人机对弈）
         CinematicGoldButton({
@@ -928,31 +882,32 @@ struct Index {
       // 1. 顶部极简悬浮玻璃导航行
       Row() {
         Stack({ alignContent: Alignment.Center }) {
-          Text('←')
-            .fontSize(18)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().inkPrimary)
+          Stack({ alignContent: Alignment.Center }) {
+            Text('←')
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.backBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '58%',
+            causticWidth: '40%'
+          })
         }
         .width(40)
         .height(40)
-        .borderRadius(AtelierMetrics.PILL_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(false),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.backBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
-        })
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
-          }
-        })
-        .shadow({ radius: 14, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 4 })
         .scale({ x: this.backBtnPressed ? 0.90 : 1.0, y: this.backBtnPressed ? 0.90 : 1.0 })
         .animation({
           duration: this.backBtnPressed ? 90 : 360,
@@ -993,32 +948,34 @@ struct Index {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Center)
 
-        Row({ space: 4 }) {
-          Text(this.gameMode === 'ai' ? this.evalLabel : `#${this.moveNumber}`)
-            .fontSize(12.5)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
-        }
-        .height(34)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(AtelierMetrics.PILL_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(false),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.t().glassClearFill
-        })
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.2, bottom: 0.8, left: 0.8, right: 0.8 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 4 }) {
+            Text(this.gameMode === 'ai' ? this.evalLabel : `#${this.moveNumber}`)
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
           }
-        })
-        .shadow({ radius: 14, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 4 })
+          .width('100%')
+          .height(34)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.t().glassClearFill
+          })
+          .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '60%',
+            causticWidth: '42%'
+          })
+        }
+        .width(64)
+        .height(34)
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 6 })
@@ -1074,72 +1031,74 @@ struct Index {
       // 5. 下方棋手信息条（与上方棋手信息条对称紧贴棋盘）
       this.PlayerQuietRow(false)
 
-      // 6. 横向 SAN 记谱流（高通透液态玻璃胶囊）
-      Row() {
-        if (this.moveHistory.length === 0) {
-          Text('轻触棋子开始对弈')
-            .fontSize(11.5)
-            .fontColor(this.t().inkSubtle)
-            .letterSpacing(1.2)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-        } else {
-          List({ space: 8, scroller: this.moveListScroller }) {
-            ForEach(this.moveHistory, (rec: MoveRecord, idx: number) => {
-              ListItem() {
-                Row({ space: 3 }) {
-                  if (rec.color === 'w') {
-                    Text(`${rec.moveNumber}.`)
-                      .fontSize(11)
-                      .fontColor(this.t().inkSubtle)
+      // 6. 横向 SAN 记谱流（高透光学液态玻璃胶囊）
+      Stack({ alignContent: Alignment.Center }) {
+        Row() {
+          if (this.moveHistory.length === 0) {
+            Text('轻触棋子开始对弈')
+              .fontSize(11.5)
+              .fontColor(this.t().inkSubtle)
+              .letterSpacing(1.2)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          } else {
+            List({ space: 8, scroller: this.moveListScroller }) {
+              ForEach(this.moveHistory, (rec: MoveRecord, idx: number) => {
+                ListItem() {
+                  Row({ space: 3 }) {
+                    if (rec.color === 'w') {
+                      Text(`${rec.moveNumber}.`)
+                        .fontSize(11)
+                        .fontColor(this.t().inkSubtle)
+                    }
+                    Text(rec.san)
+                      .fontSize(12)
+                      .fontWeight(idx === this.moveHistory.length - 1 ? FontWeight.Bold : FontWeight.Regular)
+                      .fontColor(
+                        idx === this.moveHistory.length - 1
+                          ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                          : this.t().inkPrimary
+                      )
+                      .backgroundColor(
+                        idx === this.moveHistory.length - 1
+                          ? this.t().accentSoftFill
+                          : Color.Transparent
+                      )
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(AtelierMetrics.PILL_RADIUS)
                   }
-                  Text(rec.san)
-                    .fontSize(12)
-                    .fontWeight(idx === this.moveHistory.length - 1 ? FontWeight.Bold : FontWeight.Regular)
-                    .fontColor(
-                      idx === this.moveHistory.length - 1
-                        ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
-                        : this.t().inkPrimary
-                    )
-                    .backgroundColor(
-                      idx === this.moveHistory.length - 1
-                        ? this.t().accentSoftFill
-                        : Color.Transparent
-                    )
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .height(28)
+                  .alignItems(VerticalAlign.Center)
                 }
-                .height(28)
-                .alignItems(VerticalAlign.Center)
-              }
-            }, (rec: MoveRecord, idx: number) => `${this.themeMode}_${idx}_${rec.uci}`)
+              }, (rec: MoveRecord, idx: number) => `${this.themeMode}_${idx}_${rec.uci}`)
+            }
+            .listDirection(Axis.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+            .height(28)
           }
-          .listDirection(Axis.Horizontal)
-          .scrollBar(BarState.Off)
-          .width('100%')
-          .height(28)
         }
+        .width('100%')
+        .height(36)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(AtelierMetrics.PILL_RADIUS)
+        .backgroundEffect({
+          radius: glassBlurRadius(false, this.t().isDark),
+          saturation: glassSaturation(this.t()),
+          brightness: glassBrightness(this.t()),
+          color: this.t().glassClearFill
+        })
+        .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+        GlassOpticalRim({
+          themeMode: this.themeMode,
+          cornerRadius: AtelierMetrics.PILL_RADIUS,
+          specularWidth: '66%',
+          causticWidth: '48%'
+        })
       }
       .width(this.boardSizeVp)
       .height(36)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(AtelierMetrics.PILL_RADIUS)
-      .backgroundEffect({
-        radius: glassBlurRadius(false),
-        saturation: GLASS_SATURATION,
-        brightness: glassBrightness(this.t()),
-        color: this.t().glassClearFill
-      })
-      .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-      .border({
-        width: { top: 1.0, bottom: 0.7, left: 0.7, right: 0.7 },
-        color: {
-          top: this.t().glassRimTop,
-          bottom: this.t().glassRimBottom,
-          left: this.t().glassRimSide,
-          right: this.t().glassRimSide
-        }
-      })
       .margin({ top: 6 })
 
       Blank()
@@ -1244,88 +1203,62 @@ struct Index {
           this.pendingPromotionMoves = [];
         })
 
-      Stack({ alignContent: Alignment.Top }) {
-        Column({ space: 16 }) {
-          Text('PROMOTION  ·  兵升变')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.t().accent)
-            .letterSpacing(2.2)
-            .width('100%')
-            .textAlign(TextAlign.Center)
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 22,
+          padV: 22,
+          isSheet: true
+        }) {
+          Column({ space: 16 }) {
+            Text('PROMOTION  ·  兵升变')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().accent)
+              .letterSpacing(2.2)
+              .width('100%')
+              .textAlign(TextAlign.Center)
 
-          Row({ space: 10 }) {
-            ForEach(PROMOTION_CHOICES, (choice: PromotionChoice) => {
-              Column({ space: 4 }) {
-                Text(this.currentTurn === 'w' ? choice.glyphWhite : choice.glyphBlack)
-                  .fontSize(30)
-                  .fontColor(this.t().inkPrimary)
-                Text(choice.zhLabel)
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
-              }
-              .layoutWeight(1)
-              .height(78)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(16)
-              .backgroundColor(this.t().promoTileBg)
-              .border({
-                width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
-                color: {
-                  top: this.t().glassRimTop,
-                  bottom: this.t().glassRimBottom,
-                  left: this.t().glassRimSide,
-                  right: this.t().glassRimSide
+            Row({ space: 10 }) {
+              ForEach(PROMOTION_CHOICES, (choice: PromotionChoice) => {
+                Column({ space: 4 }) {
+                  Text(this.currentTurn === 'w' ? choice.glyphWhite : choice.glyphBlack)
+                    .fontSize(30)
+                    .fontColor(this.t().inkPrimary)
+                  Text(choice.zhLabel)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
                 }
-              })
-              .onTouch((event: TouchEvent) => {
-                if (event.type === TouchType.Down) {
-                  feedbackService.tap();
-                }
-              })
-              .onClick(() => {
-                this.selectPromotion(choice.kind);
-              })
-            }, (choice: PromotionChoice) => `${this.themeMode}_${choice.kind}`)
+                .layoutWeight(1)
+                .height(78)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(16)
+                .backgroundColor(this.t().promoTileBg)
+                .border({
+                  width: { top: 1.1, bottom: 0.8, left: 0.8, right: 0.8 },
+                  color: {
+                    top: this.t().glassRimTop,
+                    bottom: this.t().glassRimBottom,
+                    left: this.t().glassRimSide,
+                    right: this.t().glassRimSide
+                  }
+                })
+                .onTouch((event: TouchEvent) => {
+                  if (event.type === TouchType.Down) {
+                    feedbackService.tap();
+                  }
+                })
+                .onClick(() => {
+                  this.selectPromotion(choice.kind);
+                })
+              }, (choice: PromotionChoice) => `${this.themeMode}_${choice.kind}`)
+            }
+            .width('100%')
           }
           .width('100%')
         }
-        .width('100%')
-        .padding(22)
-        .borderRadius(AtelierMetrics.SHEET_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(true),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.t().glassSheetFill
-        })
-        .systemMaterial(this.getSheetGlassMaterial())
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
-          }
-        })
-        .shadow({ radius: 40, color: this.t().glassShadow, offsetX: 0, offsetY: 16 })
-
-        Row()
-          .width('52%')
-          .height(1.2)
-          .linearGradient({
-            angle: 90,
-            colors: [
-              ['rgba(255, 255, 255, 0.0)', 0.0],
-              [this.t().glassSpecularPeak, 0.5],
-              ['rgba(255, 255, 255, 0.0)', 1.0]
-            ]
-          })
-          .margin({ top: 0.8 })
-          .hitTestBehavior(HitTestMode.None)
       }
       .width('86%')
       .constraintSize({ maxWidth: 360 })
@@ -1344,7 +1277,7 @@ struct Index {
   }
 
   // =========================================================================
-  // 双主题液态玻璃弹层 2：局内设定面板（含一键切换晴澜/影金主题）
+  // 双主题液态玻璃弹层 2：局内设定面板（含一键切换素影/影金主题）
   // =========================================================================
   @Builder
   SettingsGlassOverlay() {
@@ -1358,223 +1291,192 @@ struct Index {
           this.showSettingsSheet = false;
         })
 
-      Stack({ alignContent: Alignment.Top }) {
-        Column({ space: 16 }) {
-          Row()
-            .width(38)
-            .height(4)
-            .borderRadius(2)
-            .backgroundColor(this.t().sheetHandleColor)
-
-          Row() {
-            Column({ space: 2 }) {
-              Text('SETTINGS')
-                .fontSize(10)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.t().accent)
-                .letterSpacing(2.0)
-              Text('对局设定')
-                .fontSize(18)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.t().inkPrimary)
-            }
-            .alignItems(HorizontalAlign.Start)
-
-            Blank()
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 22,
+          padV: 18,
+          isSheet: true
+        }) {
+          Column({ space: 16 }) {
+            Row()
+              .width(38)
+              .height(4)
+              .borderRadius(2)
+              .backgroundColor(this.t().sheetHandleColor)
 
             Row() {
-              SpringPillButton({
-                label: '完成',
-                styleVariant: 'subtle',
-                btnHeight: 34,
-                fontSizeVp: 13,
-                themeMode: this.themeMode,
-                onAction: () => {
-                  this.showSettingsSheet = false;
-                }
-              })
+              Column({ space: 2 }) {
+                Text('SETTINGS')
+                  .fontSize(10)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().accent)
+                  .letterSpacing(2.0)
+                Text('对局设定')
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkPrimary)
+              }
+              .alignItems(HorizontalAlign.Start)
+
+              Blank()
+
+              Row() {
+                SpringPillButton({
+                  label: '完成',
+                  styleVariant: 'subtle',
+                  btnHeight: 34,
+                  fontSizeVp: 13,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.showSettingsSheet = false;
+                  }
+                })
+              }
+              .width(68)
             }
-            .width(68)
-          }
-          .width('100%')
+            .width('100%')
 
-          // 深浅双主题一键切换（实时热切整套配色、棋盘与海浪）
-          Column({ space: 6 }) {
-            Text('视觉主题  ·  THEME')
-              .fontSize(10.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.t().inkMuted)
-              .letterSpacing(1.2)
-              .width('100%')
-
-            LiquidSlidingSegment({
-              options: this.themeLabels,
-              selectedIndex: this.themeMode === 'light' ? 0 : 1,
-              trackHeight: 42,
-              compact: false,
-              themeMode: this.themeMode,
-              useAccentThumb: true,
-              onSelect: (idx: number) => {
-                this.setTheme(idx === 0 ? 'light' : 'dark');
-              }
-            })
-          }
-
-          // 模式丝滑滑动分段器
-          Column({ space: 6 }) {
-            Text('对弈模式  ·  MODE')
-              .fontSize(10.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.t().inkMuted)
-              .letterSpacing(1.2)
-              .width('100%')
-
-            LiquidSlidingSegment({
-              options: this.modeLabels,
-              selectedIndex: this.gameMode === 'ai' ? 0 : 1,
-              trackHeight: 44,
-              compact: false,
-              themeMode: this.themeMode,
-              useAccentThumb: true,
-              onSelect: (idx: number) => {
-                const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
-                if (targetMode !== this.gameMode) {
-                  this.startMatch(targetMode, true);
-                }
-              }
-            })
-          }
-
-          if (this.gameMode === 'ai') {
-            Column({ space: 8 }) {
-              Text(`STOCKFISH 棋力  ·  ${this.getCurrentPreset().eloTag}`)
+            Column({ space: 6 }) {
+              Text('视觉主题  ·  THEME')
                 .fontSize(10.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.t().inkMuted)
                 .letterSpacing(1.2)
                 .width('100%')
 
-              LiquidSlidingChipBar({
-                labels: this.difficultyLabels,
-                selectedIndex: this.selectedDifficultyIdx,
-                barHeight: 38,
+              LiquidSlidingSegment({
+                options: this.themeLabels,
+                selectedIndex: this.themeMode === 'light' ? 0 : 1,
+                trackHeight: 42,
+                compact: false,
                 themeMode: this.themeMode,
+                useAccentThumb: true,
                 onSelect: (idx: number) => {
-                  this.selectedDifficultyIdx = idx;
+                  this.setTheme(idx === 0 ? 'light' : 'dark');
                 }
               })
             }
-            .transition(
-              TransitionEffect.OPACITY
-                .combine(TransitionEffect.translate({ y: -6 }))
-                .animation({ duration: 220, curve: Curve.EaseOut })
-            )
-          }
 
-          Row({ space: 10 }) {
-            Row() {
-              SpringPillButton({
-                label: this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°',
-                styleVariant: 'glass',
-                btnHeight: 46,
-                fontSizeVp: 13,
+            Column({ space: 6 }) {
+              Text('对弈模式  ·  MODE')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkMuted)
+                .letterSpacing(1.2)
+                .width('100%')
+
+              LiquidSlidingSegment({
+                options: this.modeLabels,
+                selectedIndex: this.gameMode === 'ai' ? 0 : 1,
+                trackHeight: 44,
+                compact: false,
                 themeMode: this.themeMode,
-                onAction: () => {
-                  this.boardFlipped = !this.boardFlipped;
-                  this.boardVersion++;
-                  this.showSettingsSheet = false;
+                useAccentThumb: true,
+                onSelect: (idx: number) => {
+                  const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
+                  if (targetMode !== this.gameMode) {
+                    this.startMatch(targetMode, true);
+                  }
                 }
               })
             }
-            .layoutWeight(1)
 
-            Row() {
-              if (this.gameMode === 'local') {
+            if (this.gameMode === 'ai') {
+              Column({ space: 8 }) {
+                Text(`STOCKFISH 棋力  ·  ${this.getCurrentPreset().eloTag}`)
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkMuted)
+                  .letterSpacing(1.2)
+                  .width('100%')
+
+                LiquidSlidingChipBar({
+                  labels: this.difficultyLabels,
+                  selectedIndex: this.selectedDifficultyIdx,
+                  barHeight: 38,
+                  themeMode: this.themeMode,
+                  onSelect: (idx: number) => {
+                    this.selectedDifficultyIdx = idx;
+                  }
+                })
+              }
+              .transition(
+                TransitionEffect.OPACITY
+                  .combine(TransitionEffect.translate({ y: -6 }))
+                  .animation({ duration: 220, curve: Curve.EaseOut })
+              )
+            }
+
+            Row({ space: 10 }) {
+              Row() {
                 SpringPillButton({
-                  label: this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面',
-                  styleVariant: 'primary',
+                  label: this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°',
+                  styleVariant: 'glass',
                   btnHeight: 46,
                   fontSizeVp: 13,
                   themeMode: this.themeMode,
                   onAction: () => {
-                    this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                    this.boardFlipped = !this.boardFlipped;
                     this.boardVersion++;
                     this.showSettingsSheet = false;
                   }
                 })
-              } else {
-                SpringPillButton({
-                  label: this.humanColor === 'w' ? '换执黑重开' : '换执白重开',
-                  styleVariant: 'primary',
-                  btnHeight: 46,
-                  fontSizeVp: 13,
-                  themeMode: this.themeMode,
-                  onAction: () => {
-                    this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
-                    this.startMatch('ai');
-                  }
-                })
               }
+              .layoutWeight(1)
+
+              Row() {
+                if (this.gameMode === 'local') {
+                  SpringPillButton({
+                    label: this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面',
+                    styleVariant: 'primary',
+                    btnHeight: 46,
+                    fontSizeVp: 13,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                      this.boardVersion++;
+                      this.showSettingsSheet = false;
+                    }
+                  })
+                } else {
+                  SpringPillButton({
+                    label: this.humanColor === 'w' ? '换执黑重开' : '换执白重开',
+                    styleVariant: 'primary',
+                    btnHeight: 46,
+                    fontSizeVp: 13,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
+                      this.startMatch('ai');
+                    }
+                  })
+                }
+              }
+              .layoutWeight(1)
             }
-            .layoutWeight(1)
-          }
-          .width('100%')
+            .width('100%')
 
-          // 进入完整设置页（振动 / 音效 / 主题）
-          Row() {
-            SpringPillButton({
-              label: `更多设置  ·  振动 ${this.hapticEnabled ? '开' : '关'} / 音效 ${this.soundEnabled ? '开' : '关'}`,
-              styleVariant: 'subtle',
-              btnHeight: 42,
-              fontSizeVp: 13,
-              themeMode: this.themeMode,
-              onAction: () => {
-                this.showSettingsSheet = false;
-                this.showSettingsPage = true;
-              }
-            })
+            // 进入完整设置页（振动 / 音效 / 主题）
+            Row() {
+              SpringPillButton({
+                label: `更多设置  ·  振动 ${this.hapticEnabled ? '开' : '关'} / 音效 ${this.soundEnabled ? '开' : '关'}`,
+                styleVariant: 'subtle',
+                btnHeight: 42,
+                fontSizeVp: 13,
+                themeMode: this.themeMode,
+                onAction: () => {
+                  this.showSettingsSheet = false;
+                  this.showSettingsPage = true;
+                }
+              })
+            }
+            .width('100%')
           }
           .width('100%')
+          .padding({ bottom: 4 })
         }
-        .width('100%')
-        .padding({ left: 22, right: 22, top: 14, bottom: 24 })
-        .borderRadius(AtelierMetrics.SHEET_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(true),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.t().glassSheetFill
-        })
-        .systemMaterial(this.getSheetGlassMaterial())
-        .linearGradient({
-          angle: 180,
-          colors: glassLensStops(this.t())
-        })
-        .border({
-          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
-          }
-        })
-        .shadow({ radius: 42, color: this.t().glassShadow, offsetX: 0, offsetY: -8 })
-        .animation({ curve: curves.springMotion(0.36, 0.84) })
-
-        Row()
-          .width('56%')
-          .height(1.2)
-          .linearGradient({
-            angle: 90,
-            colors: [
-              ['rgba(255, 255, 255, 0.0)', 0.0],
-              [this.t().glassSpecularPeak, 0.5],
-              ['rgba(255, 255, 255, 0.0)', 1.0]
-            ]
-          })
-          .margin({ top: 0.8 })
-          .hitTestBehavior(HitTestMode.None)
       }
       .width('92%')
       .constraintSize({ maxWidth: 420 })
@@ -1602,81 +1504,55 @@ struct Index {
           this.showResultSheet = false;
         })
 
-      Stack({ alignContent: Alignment.Top }) {
-        Column({ space: 14 }) {
-          Text('FINALE  ·  终局')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.t().accent)
-            .letterSpacing(2.4)
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 26,
+          padV: 26,
+          isSheet: true
+        }) {
+          Column({ space: 14 }) {
+            Text('FINALE  ·  终局')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().accent)
+              .letterSpacing(2.4)
 
-          Text(this.getGameOverHeadline())
-            .fontSize(38)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().inkPrimary)
-            .letterSpacing(-0.5)
+            Text(this.getGameOverHeadline())
+              .fontSize(38)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+              .letterSpacing(-0.5)
 
-          Text(`${this.getGameOverSubtitle()}  ·  共 ${this.moveHistory.length} 步`)
-            .fontSize(12)
-            .fontColor(this.t().inkMuted)
-            .margin({ bottom: 8 })
+            Text(`${this.getGameOverSubtitle()}  ·  共 ${this.moveHistory.length} 步`)
+              .fontSize(12)
+              .fontColor(this.t().inkMuted)
+              .margin({ bottom: 8 })
 
-          CinematicGoldButton({
-            icon: '↻',
-            label: '再来一局',
-            themeMode: this.themeMode,
-            onAction: () => {
-              this.startMatch(this.gameMode);
-            }
-          })
+            CinematicGoldButton({
+              icon: '↻',
+              label: '再来一局',
+              themeMode: this.themeMode,
+              onAction: () => {
+                this.startMatch(this.gameMode);
+              }
+            })
 
-          SpringPillButton({
-            label: '返回首页',
-            styleVariant: 'glass',
-            btnHeight: 48,
-            fontSizeVp: 14,
-            themeMode: this.themeMode,
-            onAction: () => {
-              this.returnHome();
-            }
-          })
-        }
-        .width('100%')
-        .padding(26)
-        .alignItems(HorizontalAlign.Center)
-        .borderRadius(AtelierMetrics.SHEET_RADIUS)
-        .backgroundEffect({
-          radius: glassBlurRadius(true),
-          saturation: GLASS_SATURATION,
-          brightness: glassBrightness(this.t()),
-          color: this.t().glassSheetFill
-        })
-        .systemMaterial(this.getSheetGlassMaterial())
-        .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-        .border({
-          width: { top: 1.4, bottom: 0.9, left: 0.9, right: 0.9 },
-          color: {
-            top: this.t().glassRimTop,
-            bottom: this.t().glassRimBottom,
-            left: this.t().glassRimSide,
-            right: this.t().glassRimSide
+            SpringPillButton({
+              label: '返回首页',
+              styleVariant: 'glass',
+              btnHeight: 48,
+              fontSizeVp: 14,
+              themeMode: this.themeMode,
+              onAction: () => {
+                this.returnHome();
+              }
+            })
           }
-        })
-        .shadow({ radius: 42, color: this.t().glassShadow, offsetX: 0, offsetY: 16 })
-
-        Row()
-          .width('56%')
-          .height(1.2)
-          .linearGradient({
-            angle: 90,
-            colors: [
-              ['rgba(255, 255, 255, 0.0)', 0.0],
-              [this.t().glassSpecularPeak, 0.5],
-              ['rgba(255, 255, 255, 0.0)', 1.0]
-            ]
-          })
-          .margin({ top: 0.8 })
-          .hitTestBehavior(HitTestMode.None)
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        }
       }
       .width('84%')
       .constraintSize({ maxWidth: 356 })
@@ -1701,31 +1577,32 @@ struct Index {
           // 顶部导航：返回 + 标题
           Row({ space: 14 }) {
             Stack({ alignContent: Alignment.Center }) {
-              Text('←')
-                .fontSize(18)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.t().inkPrimary)
+              Stack({ alignContent: Alignment.Center }) {
+                Text('←')
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkPrimary)
+              }
+              .width(40)
+              .height(40)
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
+              .backgroundEffect({
+                radius: glassBlurRadius(false, this.t().isDark),
+                saturation: glassSaturation(this.t()),
+                brightness: glassBrightness(this.t()),
+                color: this.settingsBackPressed ? this.t().glassClearPressed : this.t().glassClearFill
+              })
+              .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+              GlassOpticalRim({
+                themeMode: this.themeMode,
+                cornerRadius: AtelierMetrics.PILL_RADIUS,
+                specularWidth: '58%',
+                causticWidth: '40%'
+              })
             }
             .width(40)
             .height(40)
-            .borderRadius(AtelierMetrics.PILL_RADIUS)
-            .backgroundEffect({
-              radius: glassBlurRadius(false),
-              saturation: GLASS_SATURATION,
-              brightness: glassBrightness(this.t()),
-              color: this.settingsBackPressed ? this.t().glassClearPressed : this.t().glassClearFill
-            })
-            .linearGradient({ angle: 180, colors: glassLensStops(this.t()) })
-            .border({
-              width: { top: 1.2, bottom: 0.9, left: 0.8, right: 0.8 },
-              color: {
-                top: this.t().glassRimTop,
-                bottom: this.t().glassRimBottom,
-                left: this.t().glassRimSide,
-                right: this.t().glassRimSide
-              }
-            })
-            .shadow({ radius: 14, color: this.t().pillGlassShadow, offsetX: 0, offsetY: 4 })
             .scale({ x: this.settingsBackPressed ? 0.90 : 1.0, y: this.settingsBackPressed ? 0.90 : 1.0 })
             .animation({
               duration: this.settingsBackPressed ? 90 : 360,
@@ -1765,11 +1642,11 @@ struct Index {
             this.SettingsToggleRow('haptic')
             Divider()
               .strokeWidth(0.6)
-              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(30, 80, 150, 0.08)')
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
             this.SettingsToggleRow('sound')
             Divider()
               .strokeWidth(0.6)
-              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(30, 80, 150, 0.08)')
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
             // 试听落子效果
             Row() {
               Column({ space: 2 }) {
@@ -1828,7 +1705,7 @@ struct Index {
                   this.setTheme(idx === 0 ? 'light' : 'dark');
                 }
               })
-              Text(this.themeMode === 'light' ? '晴澜 · 珍珠白与晨光蓝的明亮通透' : '影金 · 电影暗场与暖金流光')
+              Text(this.themeMode === 'light' ? '素影 · 日光石灰华建筑摄影与高透光学玻璃' : '影金 · 电影暗场与暖金流光')
                 .fontSize(11.5)
                 .fontColor(this.t().inkMuted)
                 .width('100%')

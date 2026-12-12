@@ -116,9 +116,9 @@ void ExecuteStockfishSearch(napi_env /*env*/, void* rawContext) {
     std::lock_guard<std::mutex> engineLock(g_engineMutex);
     InitializeStockfishHardwareAndTables();
 
-    // 限制参数合法范围，防止异常输入导致引擎崩溃
+    // 限制参数合法范围（最低 15ms 以支持赛后逐手高速全盘分析），防止异常输入导致引擎崩溃
     int clampedSkillLevel = std::max(0, std::min(20, searchContext->targetSkillLevel));
-    int clampedMoveTimeMs = std::max(50, std::min(8000, searchContext->moveTimeLimitMs));
+    int clampedMoveTimeMs = std::max(15, std::min(8000, searchContext->moveTimeLimitMs));
     int clampedDepth = std::max(1, std::min(22, searchContext->maxSearchDepth));
 
     // 动态调整棋力等级（0=入门新手，20=最强宗师）

@@ -6,6 +6,199 @@
 import { uiMaterial } from '@kit.ArkUI';
 
 export type ThemeMode = 'light' | 'dark';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type BoardSkinId = 'atelier' | 'walnut' | 'travertine' | 'jade' | 'ocean';
+export type PieceSkinId = 'atelier' | 'staunton' | 'imperial' | 'minimal';
+
+export interface BoardSkinPalette {
+  boardLight: string;
+  boardDark: string;
+  boardFrameBg: string;
+  coordOnLight: string;
+  coordOnDark: string;
+  grainTint: string;
+}
+
+export interface BoardSkinPreset {
+  id: BoardSkinId;
+  label: string;
+  subtitle: string;
+  swatchLight: string;
+  swatchDark: string;
+}
+
+export interface PieceSkinPalette {
+  whiteFill: string;
+  whiteStroke: string;
+  whiteAccent: string;
+  whiteCrown: string;
+  blackFill: string;
+  blackRim: string;
+  blackAccent: string;
+  blackCrown: string;
+}
+
+export interface PieceSkinPreset {
+  id: PieceSkinId;
+  label: string;
+  subtitle: string;
+  previewGlyph: string;
+}
+
+export const BOARD_SKIN_PRESETS: BoardSkinPreset[] = [
+  { id: 'atelier', label: '原色', subtitle: '跟随主题', swatchLight: '#FAF9F5', swatchDark: '#CDD3CB' },
+  { id: 'walnut', label: '胡桃木', subtitle: '古典实木', swatchLight: '#F3E5C8', swatchDark: '#9A6B46' },
+  { id: 'travertine', label: '石灰华', subtitle: '罗马洞石', swatchLight: '#F7F2E7', swatchDark: '#C6B7A3' },
+  { id: 'jade', label: '松烟玉', subtitle: '东方青瓷', swatchLight: '#F1F7F4', swatchDark: '#9BBBAE' },
+  { id: 'ocean', label: '冰海珀', subtitle: '极地蓝雾', swatchLight: '#F2F6FA', swatchDark: '#B4C7DC' }
+];
+
+export const PIECE_SKIN_PRESETS: PieceSkinPreset[] = [
+  { id: 'atelier', label: '格弈雕塑', subtitle: '默认几何浮雕', previewGlyph: '♕' },
+  { id: 'staunton', label: '斯汤顿', subtitle: '经典锦标赛', previewGlyph: '♔' },
+  { id: 'imperial', label: '鎏金黑曜', subtitle: '象牙与 24K 金', previewGlyph: '♛' },
+  { id: 'minimal', label: '包豪斯', subtitle: '现代建筑极简', previewGlyph: '▲' }
+];
+
+export function resolveBoardSkinColors(skinId: BoardSkinId, theme: AtelierThemeColors): BoardSkinPalette {
+  if (skinId === 'walnut') {
+    if (theme.isDark) {
+      return {
+        boardLight: '#5C422E',
+        boardDark: '#2B1D14',
+        boardFrameBg: '#1C130D',
+        coordOnLight: 'rgba(243, 228, 204, 0.56)',
+        coordOnDark: 'rgba(212, 184, 152, 0.50)',
+        grainTint: 'rgba(255, 228, 192, 0.045)'
+      };
+    }
+    return {
+      boardLight: '#F3E5C8',
+      boardDark: '#9A6B46',
+      boardFrameBg: 'rgba(136, 94, 60, 0.36)',
+      coordOnLight: 'rgba(104, 68, 40, 0.66)',
+      coordOnDark: 'rgba(250, 238, 214, 0.78)',
+      grainTint: 'rgba(72, 42, 18, 0.055)'
+    };
+  }
+  if (skinId === 'travertine') {
+    if (theme.isDark) {
+      return {
+        boardLight: '#3E3830',
+        boardDark: '#1F1C18',
+        boardFrameBg: '#171512',
+        coordOnLight: 'rgba(240, 232, 218, 0.48)',
+        coordOnDark: 'rgba(176, 164, 148, 0.48)',
+        grainTint: 'rgba(255, 244, 226, 0.04)'
+      };
+    }
+    return {
+      boardLight: '#F7F2E7',
+      boardDark: '#C6B7A3',
+      boardFrameBg: 'rgba(245, 238, 226, 0.74)',
+      coordOnLight: 'rgba(84, 72, 58, 0.56)',
+      coordOnDark: 'rgba(56, 48, 38, 0.58)',
+      grainTint: 'rgba(92, 76, 56, 0.045)'
+    };
+  }
+  if (skinId === 'jade') {
+    if (theme.isDark) {
+      return {
+        boardLight: '#233B34',
+        boardDark: '#101F1B',
+        boardFrameBg: '#0C1714',
+        coordOnLight: 'rgba(218, 238, 230, 0.48)',
+        coordOnDark: 'rgba(146, 184, 170, 0.48)',
+        grainTint: ''
+      };
+    }
+    return {
+      boardLight: '#F1F7F4',
+      boardDark: '#9BBBAE',
+      boardFrameBg: 'rgba(232, 244, 238, 0.72)',
+      coordOnLight: 'rgba(35, 89, 76, 0.54)',
+      coordOnDark: 'rgba(24, 62, 52, 0.62)',
+      grainTint: ''
+    };
+  }
+  if (skinId === 'ocean') {
+    if (theme.isDark) {
+      return {
+        boardLight: '#27384D',
+        boardDark: '#121C29',
+        boardFrameBg: '#0E1520',
+        coordOnLight: 'rgba(224, 236, 248, 0.48)',
+        coordOnDark: 'rgba(148, 172, 198, 0.48)',
+        grainTint: ''
+      };
+    }
+    return {
+      boardLight: '#F2F6FA',
+      boardDark: '#B4C7DC',
+      boardFrameBg: 'rgba(236, 244, 252, 0.72)',
+      coordOnLight: 'rgba(42, 68, 96, 0.52)',
+      coordOnDark: 'rgba(30, 52, 76, 0.58)',
+      grainTint: ''
+    };
+  }
+  return {
+    boardLight: theme.boardLight,
+    boardDark: theme.boardDark,
+    boardFrameBg: theme.boardFrameBg,
+    coordOnLight: theme.coordOnLight,
+    coordOnDark: theme.coordOnDark,
+    grainTint: ''
+  };
+}
+
+export function resolvePieceSkinPalette(skinId: PieceSkinId, theme: AtelierThemeColors): PieceSkinPalette {
+  if (skinId === 'staunton') {
+    return {
+      whiteFill: '#FFFDF5',
+      whiteStroke: '#2A211B',
+      whiteAccent: '#B59B76',
+      whiteCrown: '#8C6239',
+      blackFill: '#231D19',
+      blackRim: 'rgba(240, 226, 204, 0.62)',
+      blackAccent: '#C9B190',
+      blackCrown: '#E2C69B'
+    };
+  }
+  if (skinId === 'imperial') {
+    return {
+      whiteFill: '#FCF8EE',
+      whiteStroke: '#7A5B1F',
+      whiteAccent: '#D4A84B',
+      whiteCrown: '#C5932C',
+      blackFill: '#0D1017',
+      blackRim: '#E5C168',
+      blackAccent: '#D4AF57',
+      blackCrown: '#F5D67B'
+    };
+  }
+  if (skinId === 'minimal') {
+    return {
+      whiteFill: theme.isDark ? '#F5F2EB' : '#FFFFFF',
+      whiteStroke: theme.isDark ? '#121620' : '#1E2421',
+      whiteAccent: theme.accent,
+      whiteCrown: theme.accent,
+      blackFill: theme.isDark ? '#151B29' : '#1D221F',
+      blackRim: theme.isDark ? 'rgba(243, 239, 232, 0.58)' : 'rgba(240, 242, 238, 0.50)',
+      blackAccent: theme.isDark ? '#E4C063' : '#8FB3A5',
+      blackCrown: theme.isDark ? '#E4C063' : '#9EC2B5'
+    };
+  }
+  return {
+    whiteFill: theme.pieceWhiteFill,
+    whiteStroke: theme.pieceWhiteStroke,
+    whiteAccent: theme.pieceWhiteAccent,
+    whiteCrown: theme.pieceWhiteCrown,
+    blackFill: theme.pieceBlackFill,
+    blackRim: theme.pieceBlackRim,
+    blackAccent: theme.pieceBlackAccent,
+    blackCrown: theme.pieceBlackCrown
+  };
+}
 
 export interface AtelierThemeColors {
   mode: ThemeMode;

@@ -5,7 +5,7 @@
  * - 影金（Dark · Midnight Gold）：Cinematic 电影暗场暖金极光丝浪 + 暗场高通透液态玻璃
  * 核心能力：原生 Stockfish 11 C++ 引擎人机对弈 + 同机双人面对面 180° 对弈 + GPU 零卡顿落盘动画 + 弹簧滑动交互。
  */
-import { ConfigurationConstant } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves, display, window } from '@kit.ArkUI';
 import { ChessBoardCanvas } from '../components/ChessBoardCanvas';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
@@ -24,7 +24,13 @@ import {
   SpringPillButton
 } from '../components/SpringControls';
 import { ChessEngine } from '../engine/ChessEngine';
-import { CHESS_PUZZLES, ChessPuzzle } from '../engine/ChessPuzzles';
+import {
+  CHESS_PUZZLES,
+  ChessPuzzle,
+  PUZZLE_CATEGORY_TABS,
+  PuzzleCategory,
+  PuzzleCategoryTab
+} from '../engine/ChessPuzzles';
 import {
   AI_DIFFICULTY_PRESETS,
   AiDifficultyPreset,
@@ -41,19 +47,46 @@ import {
   TIME_CONTROL_PRESETS,
   TimeControlPreset
 } from '../engine/ChessTypes';
+import {
+  AnalyzedMoveItem,
+  AnalysisProgress,
+  FullGameAnalysisReport,
+  MoveQuality,
+  runFullGameAnalysis
+} from '../engine/GameAnalysisService';
 import { detectOpening, OpeningInfo } from '../engine/OpeningBook';
 import { stockfishService } from '../engine/StockfishService';
 import {
   AtelierMetrics,
   AtelierThemeColors,
+  BOARD_SKIN_PRESETS,
+  BoardSkinId,
+  BoardSkinPreset,
   getAtelierTheme,
   glassBlurRadius,
   glassBrightness,
   glassSaturation,
-  ThemeMode
+  PIECE_SKIN_PRESETS,
+  PieceSkinId,
+  PieceSkinPreset,
+  ThemeMode,
+  ThemePreference
 } from '../model/AtelierTheme';
+import { appSettingsService } from '../service/AppSettingsService';
 import { chessStatsService } from '../service/ChessStatsService';
 import { feedbackService } from '../service/FeedbackService';
+import { gameSessionService, SavedGameSession, SavedPlyEval } from '../service/GameSessionService';
+import {
+  formatDateDisplay,
+  getTodayDateKey,
+  lichessPuzzleService
+} from '../service/LichessPuzzleService';
+import {
+  buildPgnString,
+  copyPgnToClipboard,
+  savePgnToFile,
+  sharePgnText
+} from '../service/PgnService';
 
 type ScreenView = 'home' | 'game';
 
@@ -94,31 +127,57 @@ struct Index {
   @StorageProp('statsLosses') statsLosses: number = 0;
   @StorageProp('statsBestStreak') statsBestStreak: number = 0;
   @StorageProp('statsSolvedPuzzlesCsv') statsSolvedPuzzlesCsv: string = '';
+  @StorageProp('statsDailySolvedDate') statsDailySolvedDate: string = '';
 
-  // 双主题与页面导航状态
-  @State private themeMode: ThemeMode = 'light';
+  // 持久化主题偏好（跟随系统/素影/影金）、棋力、棋钟、执子、双人视角与棋盘/棋子皮肤
+  @StorageProp('themePreference') themePreference: ThemePreference = 'system';
+  @StorageProp('effectiveThemeMode') @Watch('onEffectiveThemeChanged') themeMode: ThemeMode = 'light';
+  @StorageProp('selectedDifficultyIdx') selectedDifficultyIdx: number = 2; // 默认俱乐部
+  @StorageProp('selectedTimeControlIdx') selectedTimeControlIdx: number = 0; // 默认不限时
+  @StorageProp('humanColor') humanColor: PieceColor = 'w';
+  @StorageProp('tabletopOrientation') tabletopOrientation: TabletopOrientation = 'face_to_face';
+  @StorageProp('boardSkinId') @Watch('onSkinChanged') boardSkinId: BoardSkinId = 'atelier';
+  @StorageProp('pieceSkinId') @Watch('onSkinChanged') pieceSkinId: PieceSkinId = 'atelier';
+
+  // 未完棋局持久化摘要（由 GameSessionService 实时同步）
+  @StorageProp('hasSavedGame') hasSavedGame: boolean = false;
+  @StorageProp('savedGameSummary') savedGameSummary: string = '';
+
+  // 页面导航与对局模式状态
   @State private currentScreen: ScreenView = 'home';
   @State private gameMode: GameMode = 'ai';
-  @State private selectedDifficultyIdx: number = 2; // 默认俱乐部
-  @State private selectedTimeControlIdx: number = 0; // 默认不限时
-  @State private humanColor: PieceColor = 'w';
-  @State private tabletopOrientation: TabletopOrientation = 'face_to_face';
 
   // 对弈计时钟状态
   @State private whiteTimeMs: number = 0;
   @State private blackTimeMs: number = 0;
   @State private timeoutLoser: PieceColor | undefined = undefined;
+  @State private resignLoser: PieceColor | undefined = undefined;
+  @State private agreedDraw: boolean = false;
   private clockTimer: number = -1;
   private lastClockTickMs: number = 0;
+  private lastClockSaveMs: number = 0;
 
-  // 开局百科识别 + 无损对局复盘状态
+  // 开局百科识别 + 无损对局复盘 + 赛后全盘分析状态
   @State private currentOpening: OpeningInfo | undefined = undefined;
   @State private replayPly: number = -1; // -1 表示实时对局；>= 0 表示复盘到第 replayPly 半步
+  @State private analysisReport: FullGameAnalysisReport | undefined = undefined;
+  @State private isAnalyzingGame: boolean = false;
+  @State private analysisDonePlies: number = 0;
+  @State private analysisTotalPlies: number = 0;
+  @State private showAnalysisSummarySheet: boolean = false;
+  private analysisRunToken: number = 0;
   private matchResultRecorded: boolean = false;
 
-  // 精选战术残局状态
+  // 精选战术残局、每日一题与 Lichess 在线题库状态
   @State private showPuzzleBrowser: boolean = false;
   @State private puzzleBackPressed: boolean = false;
+  @State private allPuzzles: ChessPuzzle[] = CHESS_PUZZLES;
+  @State private activePuzzle: ChessPuzzle = CHESS_PUZZLES[0];
+  @State private dailyPuzzle: ChessPuzzle = CHESS_PUZZLES[0];
+  @State private isDailyPuzzleRun: boolean = false;
+  @State private selectedPuzzleCategory: PuzzleCategory = 'all';
+  @State private isSyncingLichess: boolean = false;
+  @State private lichessSyncNotice: string = '';
   @State private currentPuzzleIdx: number = 0;
   @State private puzzleStep: number = 0;
   @State private puzzleSolvedCurrent: boolean = false;
@@ -127,9 +186,11 @@ struct Index {
   @State private isPuzzleBusy: boolean = false;
   private puzzleTimer: number = -1;
 
-  // 首页双次级玻璃按钮按压状态 + 海洋双棋子轻触拨动序号
+  // 首页次级玻璃按钮按压状态 + 海洋双棋子轻触拨动序号
   @State private local2pBtnPressed: boolean = false;
   @State private puzzleEntryBtnPressed: boolean = false;
+  @State private dailyBtnPressed: boolean = false;
+  @State private resumeBtnPressed: boolean = false;
   @State private seaReactionSeq: number = 0;
 
   // 棋局核心状态
@@ -168,10 +229,13 @@ struct Index {
   @State private coachBannerText: string = '';
   @State private turningPointPly: number = -1;
   @State private turningPointSwingLabel: string = '';
-  private searchToken: number = 0;
+  private aiSearchToken: number = 0;
+  private hintSearchToken: number = 0;
+  private lastAiDrawOfferPly: number = -10;
   private lastHumanEvalCp: number = 0;
   private coachAutoHideTimer: number = -1;
   private stripNoticeTimer: number = -1;
+  private aiRetryTimer: number = -1;
   private plyEvalRecords: PlyEvalRecord[] = [];
   private sparklineSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private sparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
@@ -180,6 +244,13 @@ struct Index {
   @State private pendingPromotionMoves: ChessMove[] = [];
   @State private showSettingsSheet: boolean = false;
   @State private showResultSheet: boolean = false;
+  @State private showMatchActionsSheet: boolean = false;
+  @State private showDrawOfferDialog: boolean = false;
+  @State private drawOfferFromColor: PieceColor = 'w';
+  @State private isEvaluatingDrawOffer: boolean = false;
+  @State private showPgnSheet: boolean = false;
+  @State private pgnPreviewText: string = '';
+  @State private pgnFeedbackText: string = '';
   @State private backBtnPressed: boolean = false;
   @State private themeBtnPressed: boolean = false;
   @State private gearBtnPressed: boolean = false;
@@ -192,7 +263,7 @@ struct Index {
   private readonly timeControlLabels: string[] = TIME_CONTROL_PRESETS.map((p: TimeControlPreset) => p.label);
   private readonly sideLabels: string[] = ['执白', '执黑'];
   private readonly modeLabels: string[] = ['人机 Stockfish', '同机双人 2P'];
-  private readonly themeLabels: string[] = ['☼ 素影浅色', '☾ 影金暗色'];
+  private readonly themePrefLabels: string[] = ['跟随系统', '☼ 素影', '☾ 影金'];
 
   // 响应式棋盘尺寸
   @State private boardSizeVp: number = 344;
@@ -202,18 +273,190 @@ struct Index {
     return getAtelierTheme(this.themeMode);
   }
 
+  onEffectiveThemeChanged(): void {
+    this.boardVersion++;
+    this.syncStatusBarColor();
+  }
+
+  onSkinChanged(): void {
+    this.boardVersion++;
+  }
+
   aboutToAppear(): void {
     this.computeBoardSize();
+    this.allPuzzles = lichessPuzzleService.getAllPuzzles();
+    this.dailyPuzzle = lichessPuzzleService.getCurrentDailyPuzzle();
     this.syncFromEngine();
     this.syncStatusBarColor();
     stockfishService.ensureInitialized();
+
+    // 注册后台落盘钩子，供 EntryAbility.onBackground 在进程回收前保存棋局与棋钟
+    AppStorage.setOrCreate<() => void>('flushActiveGameSession', () => {
+      if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
+        this.persistCurrentGameSession(true);
+      }
+    });
+
+    // 若上次进程在未完对局中被系统回收，启动后自动无损恢复原棋局与悔棋栈
+    const saved = gameSessionService.getSavedSession();
+    if (saved && saved.wasInGameScreen) {
+      this.resumeSavedGame(true);
+    }
+
+    // 静默联网同步今日 Lichess 官方每日一题（离线时平滑使用本地日历映射题）
+    if (!this.dailyPuzzle.isLichessOnline) {
+      lichessPuzzleService.syncLichessDailyPuzzle().then((onlineDaily: ChessPuzzle | undefined) => {
+        if (onlineDaily) {
+          this.dailyPuzzle = onlineDaily;
+        }
+      }).catch(() => {});
+    }
   }
 
   aboutToDisappear(): void {
+    if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
+      this.persistCurrentGameSession(true);
+    }
+    this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
     this.clearCoachTimer();
     this.clearStripNoticeTimer();
+  }
+
+  private clearAiRetryTimer(): void {
+    if (this.aiRetryTimer !== -1) {
+      clearTimeout(this.aiRetryTimer);
+      this.aiRetryTimer = -1;
+    }
+  }
+
+  private cancelPendingHint(): void {
+    this.hintSearchToken++;
+    this.isHintLoading = false;
+    this.hintMove = undefined;
+    if (!this.isAiThinking && !this.isAnalyzingGame) {
+      stockfishService.stopSearch();
+    }
+  }
+
+  private cancelAllEngineTasks(): void {
+    this.clearAiRetryTimer();
+    this.aiSearchToken++;
+    this.hintSearchToken++;
+    this.analysisRunToken++;
+    this.isAiThinking = false;
+    this.isHintLoading = false;
+    this.isAnalyzingGame = false;
+    this.isEvaluatingDrawOffer = false;
+    stockfishService.stopSearch();
+  }
+
+  private persistCurrentGameSession(inGameScreen: boolean): void {
+    if (this.gameMode !== 'ai' && this.gameMode !== 'local') {
+      return;
+    }
+    if (this.isMatchEnded() || this.moveHistory.length === 0) {
+      if (this.isMatchEnded()) {
+        gameSessionService.clearSession();
+      }
+      return;
+    }
+    const evalList: SavedPlyEval[] = this.plyEvalRecords.map((r: PlyEvalRecord): SavedPlyEval => ({
+      ply: r.ply,
+      whiteCp: r.whiteCp,
+      whiteRatio: r.whiteRatio
+    }));
+    const session: SavedGameSession = {
+      gameMode: this.gameMode,
+      initialFen: this.engine.getInitialFen(),
+      uciHistory: this.engine.getUciHistory(),
+      humanColor: this.humanColor,
+      difficultyIdx: this.selectedDifficultyIdx,
+      timeControlIdx: this.selectedTimeControlIdx,
+      whiteTimeMs: this.whiteTimeMs,
+      blackTimeMs: this.blackTimeMs,
+      boardFlipped: this.boardFlipped,
+      tabletopOrientation: this.tabletopOrientation,
+      evalLabel: this.evalLabel,
+      evalWhiteCp: this.evalWhiteCp,
+      evalWhiteRatio: this.evalWhiteRatio,
+      evalDepth: this.evalDepth,
+      plyEvalRecords: evalList,
+      wasInGameScreen: inGameScreen,
+      savedAtMs: Date.now()
+    };
+    gameSessionService.saveSession(session);
+  }
+
+  private resumeSavedGame(isAutoRecover: boolean): void {
+    const saved = gameSessionService.getSavedSession();
+    if (!saved || saved.uciHistory.length === 0) {
+      return;
+    }
+    this.cancelAllEngineTasks();
+    this.stopClock();
+    this.clearPuzzleTimer();
+
+    const ok = this.engine.replayFromUci(saved.initialFen, saved.uciHistory);
+    if (!ok) {
+      gameSessionService.clearSession();
+      return;
+    }
+
+    this.gameMode = saved.gameMode;
+    appSettingsService.setDifficultyIdx(saved.difficultyIdx);
+    appSettingsService.setTimeControlIdx(saved.timeControlIdx);
+    appSettingsService.setHumanColor(saved.humanColor);
+    appSettingsService.setTabletopOrientation(saved.tabletopOrientation);
+
+    this.whiteTimeMs = saved.whiteTimeMs;
+    this.blackTimeMs = saved.blackTimeMs;
+    this.boardFlipped = saved.boardFlipped;
+    this.evalLabel = saved.evalLabel;
+    this.evalWhiteCp = saved.evalWhiteCp;
+    this.evalWhiteRatio = saved.evalWhiteRatio;
+    this.evalDepth = saved.evalDepth;
+    this.plyEvalRecords = saved.plyEvalRecords.length > 0
+      ? saved.plyEvalRecords.map((e: SavedPlyEval): PlyEvalRecord => ({
+        ply: e.ply,
+        whiteCp: e.whiteCp,
+        whiteRatio: e.whiteRatio
+      }))
+      : [{ ply: 0, whiteCp: 0, whiteRatio: 0.5 }];
+
+    this.selectedSquare = undefined;
+    this.legalTargets = [];
+    this.hintMove = undefined;
+    this.pendingPromotionMoves = [];
+    this.showSettingsSheet = false;
+    this.showResultSheet = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showPgnSheet = false;
+    this.showAnalysisSummarySheet = false;
+    this.showPuzzleBrowser = false;
+    this.analysisReport = undefined;
+    this.replayPly = -1;
+    this.timeoutLoser = undefined;
+    this.resignLoser = undefined;
+    this.agreedDraw = false;
+    this.matchResultRecorded = false;
+    this.lastAiDrawOfferPly = -10;
+    this.moveAnimSeq = 0;
+
+    this.currentScreen = 'game';
+    this.syncStatusBarColor();
+    this.syncFromEngine();
+    if (this.isClockEnabled()) {
+      this.startClock();
+    }
+    this.persistCurrentGameSession(true);
+    this.showStripNotice(isAutoRecover ? '已自动恢复上次未完棋局' : '已继续上一局对弈', 2600, true);
+
+    if (this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== this.humanColor) {
+      this.triggerAiMove(360);
+    }
   }
 
   private clearStripNoticeTimer(): void {
@@ -488,7 +731,13 @@ struct Index {
   }
 
   private isMatchEnded(): boolean {
-    return this.engine.isGameOver() || this.timeoutLoser !== undefined || (this.gameMode === 'puzzle' && this.puzzleSolvedCurrent);
+    return (
+      this.engine.isGameOver() ||
+      this.timeoutLoser !== undefined ||
+      this.resignLoser !== undefined ||
+      this.agreedDraw ||
+      (this.gameMode === 'puzzle' && this.puzzleSolvedCurrent)
+    );
   }
 
   private startClock(): void {
@@ -497,6 +746,7 @@ struct Index {
       return;
     }
     this.lastClockTickMs = Date.now();
+    this.lastClockSaveMs = this.lastClockTickMs;
     this.clockTimer = setInterval(() => {
       const now = Date.now();
       const delta = Math.min(1000, Math.max(0, now - this.lastClockTickMs));
@@ -507,6 +757,10 @@ struct Index {
         this.showSettingsSheet ||
         this.showSettingsPage ||
         this.showPuzzleBrowser ||
+        this.showMatchActionsSheet ||
+        this.showDrawOfferDialog ||
+        this.showPgnSheet ||
+        this.showAnalysisSummarySheet ||
         this.replayPly >= 0 ||
         this.moveHistory.length === 0
       ) {
@@ -522,6 +776,10 @@ struct Index {
         if (this.blackTimeMs <= 0) {
           this.handleTimeout('b');
         }
+      }
+      if (now - this.lastClockSaveMs >= 3000) {
+        this.lastClockSaveMs = now;
+        this.persistCurrentGameSession(true);
       }
     }, 200);
   }
@@ -558,9 +816,8 @@ struct Index {
   private handleTimeout(loser: PieceColor): void {
     this.timeoutLoser = loser;
     this.stopClock();
-    this.searchToken++;
-    stockfishService.stopSearch();
-    this.isAiThinking = false;
+    this.cancelAllEngineTasks();
+    gameSessionService.clearSession();
     this.recordAiOutcomeIfNeeded();
     this.showResultSheet = true;
   }
@@ -576,6 +833,16 @@ struct Index {
 
   private recordAiOutcomeIfNeeded(): void {
     if (this.gameMode !== 'ai' || this.matchResultRecorded) {
+      return;
+    }
+    if (this.agreedDraw) {
+      this.matchResultRecorded = true;
+      chessStatsService.recordGameResult('draw');
+      return;
+    }
+    if (this.resignLoser !== undefined) {
+      this.matchResultRecorded = true;
+      chessStatsService.recordGameResult(this.resignLoser === this.humanColor ? 'loss' : 'win');
       return;
     }
     if (this.timeoutLoser !== undefined) {
@@ -596,16 +863,42 @@ struct Index {
   }
 
   private getCurrentPuzzle(): ChessPuzzle {
-    return CHESS_PUZZLES[this.currentPuzzleIdx];
+    return this.activePuzzle;
+  }
+
+  private getFilteredPuzzles(): ChessPuzzle[] {
+    if (this.selectedPuzzleCategory === 'all') {
+      return this.allPuzzles;
+    }
+    return this.allPuzzles.filter((p: ChessPuzzle) => p.category === this.selectedPuzzleCategory);
+  }
+
+  private isTodayDailySolved(): boolean {
+    return chessStatsService.isDailyPuzzleSolved(getTodayDateKey(), this.statsDailySolvedDate);
+  }
+
+  private startDailyPuzzle(): void {
+    this.isDailyPuzzleRun = true;
+    this.launchPuzzleInstance(this.dailyPuzzle, this.currentPuzzleIdx);
   }
 
   private startPuzzle(idx: number): void {
-    const safeIdx = ((idx % CHESS_PUZZLES.length) + CHESS_PUZZLES.length) % CHESS_PUZZLES.length;
-    this.currentPuzzleIdx = safeIdx;
-    const puzzle = CHESS_PUZZLES[safeIdx];
+    const list = this.allPuzzles.length > 0 ? this.allPuzzles : CHESS_PUZZLES;
+    const safeIdx = ((idx % list.length) + list.length) % list.length;
+    this.isDailyPuzzleRun = false;
+    this.launchPuzzleInstance(list[safeIdx], safeIdx);
+  }
 
-    this.searchToken++;
-    stockfishService.stopSearch();
+  private startPuzzleById(puzzleId: string): void {
+    const idx = this.allPuzzles.findIndex((p: ChessPuzzle) => p.id === puzzleId);
+    this.startPuzzle(idx >= 0 ? idx : 0);
+  }
+
+  private launchPuzzleInstance(puzzle: ChessPuzzle, listIdx: number): void {
+    this.currentPuzzleIdx = listIdx;
+    this.activePuzzle = puzzle;
+
+    this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
 
@@ -618,6 +911,9 @@ struct Index {
     this.isPuzzleBusy = false;
     this.replayPly = -1;
     this.timeoutLoser = undefined;
+    this.resignLoser = undefined;
+    this.agreedDraw = false;
+    this.analysisReport = undefined;
     this.currentOpening = undefined;
 
     this.selectedSquare = undefined;
@@ -628,8 +924,10 @@ struct Index {
     this.showPuzzleBrowser = false;
     this.showSettingsSheet = false;
     this.showResultSheet = false;
-    this.isAiThinking = false;
-    this.isHintLoading = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showPgnSheet = false;
+    this.showAnalysisSummarySheet = false;
 
     this.boardFlipped = (puzzle.playerColor === 'b');
     this.moveAnimSeq = 0;
@@ -638,21 +936,68 @@ struct Index {
     this.syncFromEngine();
   }
 
+  private syncLichessLibraryOnline(): void {
+    if (this.isSyncingLichess) {
+      return;
+    }
+    this.isSyncingLichess = true;
+    this.lichessSyncNotice = '正在连接 Lichess 免费题库…';
+    lichessPuzzleService.syncLichessDailyPuzzle().then((daily: ChessPuzzle | undefined) => {
+      if (daily) {
+        this.dailyPuzzle = daily;
+      }
+      return lichessPuzzleService.syncExtraLichessPuzzles(5);
+    }).then((added: number) => {
+      this.allPuzzles = lichessPuzzleService.getAllPuzzles();
+      this.isSyncingLichess = false;
+      if (added > 0) {
+        this.lichessSyncNotice = `✦ 已同步今日真题并新增 ${added} 道 Lichess 战术题`;
+      } else if (this.dailyPuzzle.isLichessOnline) {
+        this.lichessSyncNotice = '✦ Lichess 今日真题与扩展题库已是最新';
+      } else {
+        this.lichessSyncNotice = '当前离线，已启用本地 60 道精选每日题库';
+      }
+    }).catch(() => {
+      this.isSyncingLichess = false;
+      this.lichessSyncNotice = '网络暂不可用，可继续畅玩本地 60 道精选题库';
+    });
+  }
+
   private enterReplayAt(ply: number): void {
     if (this.moveHistory.length === 0) {
       return;
     }
+    this.cancelPendingHint();
     const clamped = Math.max(0, Math.min(ply, this.moveHistory.length));
     this.replayPly = clamped;
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
     this.showResultSheet = false;
+    this.showAnalysisSummarySheet = false;
     this.moveAnimSeq = 0;
     const snap = this.engine.getSnapshotAtPly(clamped);
     this.boardMatrix = snap.boardMatrix;
     this.lastMove = snap.lastMove;
     this.checkedKingSquare = snap.checkedKingSquare;
+
+    // 赛后分析复盘：若当前局面即将走出的那一手存在欠妥/失误/恶手，直接在盘面绘出引擎推荐最佳着法箭头
+    if (this.analysisReport && clamped < this.analysisReport.moves.length) {
+      const upcoming = this.analysisReport.moves[clamped];
+      if (
+        upcoming.bestUci.length >= 4 &&
+        (upcoming.quality === 'inaccuracy' || upcoming.quality === 'mistake' || upcoming.quality === 'blunder')
+      ) {
+        const probe = new ChessEngine();
+        const ucis = this.engine.getUciHistory().slice(0, clamped);
+        if (probe.replayFromUci(this.engine.getInitialFen(), ucis)) {
+          const recMove = probe.findLegalMoveByUci(upcoming.bestUci);
+          if (recMove) {
+            this.hintMove = recMove;
+          }
+        }
+      }
+    }
     this.boardVersion++;
   }
 
@@ -661,6 +1006,7 @@ struct Index {
       return;
     }
     this.replayPly = -1;
+    this.hintMove = undefined;
     this.moveAnimSeq = 0;
     this.syncFromEngine();
   }
@@ -672,11 +1018,13 @@ struct Index {
       const hostCtx = this.getUIContext().getHostContext();
       if (hostCtx) {
         try {
-          hostCtx.getApplicationContext().setColorMode(
-            this.themeMode === 'dark'
-              ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-              : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
-          );
+          if (this.themePreference === 'system') {
+            hostCtx.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+          } else if (this.themePreference === 'dark') {
+            hostCtx.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+          } else {
+            hostCtx.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+          }
         } catch (_cmErr) {
           // 忽略预览器不支持动态切换 ColorMode
         }
@@ -696,17 +1044,24 @@ struct Index {
     }
   }
 
-  private setTheme(next: ThemeMode): void {
-    if (this.themeMode === next) {
-      return;
-    }
-    this.themeMode = next;
+  private setThemePreference(pref: ThemePreference): void {
+    appSettingsService.setThemePreference(pref);
     this.boardVersion++;
     this.syncStatusBarColor();
   }
 
+  private getThemePreferenceIndex(): number {
+    if (this.themePreference === 'light') {
+      return 1;
+    }
+    if (this.themePreference === 'dark') {
+      return 2;
+    }
+    return 0;
+  }
+
   private toggleTheme(): void {
-    this.setTheme(this.themeMode === 'light' ? 'dark' : 'light');
+    this.setThemePreference(this.themeMode === 'light' ? 'dark' : 'light');
   }
 
   private computeBoardSize(): void {
@@ -765,6 +1120,7 @@ struct Index {
 
     if (this.gameMode !== 'puzzle' && this.engine.isGameOver()) {
       this.stopClock();
+      gameSessionService.clearSession();
       this.recordAiOutcomeIfNeeded();
       this.showResultSheet = true;
     }
@@ -781,12 +1137,16 @@ struct Index {
 
   private startMatch(mode: GameMode, keepSettingsOpen: boolean = false): void {
     if (mode === 'puzzle') {
-      this.startPuzzle(this.currentPuzzleIdx);
+      if (this.isDailyPuzzleRun) {
+        this.startDailyPuzzle();
+      } else {
+        this.startPuzzle(this.currentPuzzleIdx);
+      }
       return;
     }
-    this.searchToken++;
-    stockfishService.stopSearch();
+    this.cancelAllEngineTasks();
     stockfishService.startNewGame();
+    gameSessionService.clearSession();
     this.stopClock();
     this.clearPuzzleTimer();
 
@@ -801,9 +1161,12 @@ struct Index {
       this.showSettingsSheet = false;
     }
     this.showResultSheet = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showPgnSheet = false;
+    this.showAnalysisSummarySheet = false;
     this.showPuzzleBrowser = false;
-    this.isAiThinking = false;
-    this.isHintLoading = false;
+    this.analysisReport = undefined;
     this.evalLabel = '0.0';
     this.evalWhiteCp = 0;
     this.evalWhiteRatio = 0.5;
@@ -813,7 +1176,10 @@ struct Index {
     this.currentOpening = undefined;
     this.replayPly = -1;
     this.timeoutLoser = undefined;
+    this.resignLoser = undefined;
+    this.agreedDraw = false;
     this.matchResultRecorded = false;
+    this.lastAiDrawOfferPly = -10;
 
     const initMs = this.getTimeControl().initialSeconds * 1000;
     this.whiteTimeMs = initMs;
@@ -834,16 +1200,20 @@ struct Index {
   }
 
   private returnHome(): void {
-    this.searchToken++;
-    stockfishService.stopSearch();
+    if (this.gameMode === 'ai' || this.gameMode === 'local') {
+      this.persistCurrentGameSession(false);
+    }
+    this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
-    this.isAiThinking = false;
-    this.isHintLoading = false;
     this.isPuzzleBusy = false;
     this.replayPly = -1;
     this.showSettingsSheet = false;
     this.showResultSheet = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showPgnSheet = false;
+    this.showAnalysisSummarySheet = false;
     this.pendingPromotionMoves = [];
     this.currentScreen = 'home';
     this.syncStatusBarColor();
@@ -910,11 +1280,14 @@ struct Index {
 
   private executePlayerMove(move: ChessMove): void {
     const movedColor = move.piece.color;
+    // 落子瞬间立即作废并复位正在计算中的提示请求（修复提示按钮永久失效 & 双人模式旧箭头画到新局面）
+    this.cancelPendingHint();
     this.dismissCoachBanner();
     this.clearStripNotice();
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
+    this.analysisReport = undefined;
     const record = this.engine.makeMove(move);
     this.moveAnimSeq++;
     this.syncFromEngine();
@@ -925,9 +1298,10 @@ struct Index {
     }
 
     this.applyClockIncrement(movedColor);
+    this.persistCurrentGameSession(true);
 
     if (this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== this.humanColor) {
-      this.triggerAiMove(480);
+      this.triggerAiMove(480, 0);
     }
   }
 
@@ -941,8 +1315,11 @@ struct Index {
       this.puzzleFeedbackIsError = false;
       if (this.puzzleStep >= puzzle.solutionUci.length || isDirectMate) {
         this.puzzleSolvedCurrent = true;
-        this.puzzleFeedbackText = '✦ 绝杀通关！精妙战术';
+        this.puzzleFeedbackText = isDirectMate ? '✦ 绝杀通关！精妙战术' : '✦ 战术破解！精准制胜';
         chessStatsService.markPuzzleSolved(puzzle.id);
+        if (this.isDailyPuzzleRun) {
+          chessStatsService.markDailyPuzzleSolved(getTodayDateKey());
+        }
         this.clearPuzzleTimer();
         this.puzzleTimer = setTimeout(() => {
           this.showResultSheet = true;
@@ -963,7 +1340,7 @@ struct Index {
           this.puzzleStep++;
           this.moveAnimSeq++;
           this.syncFromEngine();
-          this.puzzleFeedbackText = '继续找到绝杀一击！';
+          this.puzzleFeedbackText = '继续找出最佳续着！';
         }
       }, 520);
     } else {
@@ -981,65 +1358,147 @@ struct Index {
     }
   }
 
-  private triggerAiMove(minDelayMs: number = 420): void {
-    const token = ++this.searchToken;
+  /**
+   * 驱动 Stockfish 落子：内置失败自动重试（最多 2 次）+ 本地启发式合法着法兜底，彻底消除 AI 算棋失败导致的卡死
+   */
+  private triggerAiMove(minDelayMs: number = 420, retryCount: number = 0): void {
+    if (
+      this.currentScreen !== 'game' ||
+      this.gameMode !== 'ai' ||
+      this.isMatchEnded() ||
+      this.engine.getTurn() === this.humanColor
+    ) {
+      this.isAiThinking = false;
+      return;
+    }
+
+    this.clearAiRetryTimer();
+    const token = ++this.aiSearchToken;
     const fen = this.engine.toFen();
     const preset = this.getCurrentPreset();
     const requestStartMs = Date.now();
     this.isAiThinking = true;
 
+    const handleFailureOrRetry = (): void => {
+      if (
+        token !== this.aiSearchToken ||
+        this.currentScreen !== 'game' ||
+        this.gameMode !== 'ai' ||
+        this.isMatchEnded() ||
+        this.engine.toFen() !== fen
+      ) {
+        return;
+      }
+      if (retryCount < 2) {
+        this.aiRetryTimer = setTimeout(() => {
+          this.aiRetryTimer = -1;
+          if (token === this.aiSearchToken && this.engine.toFen() === fen && !this.isMatchEnded()) {
+            this.triggerAiMove(180, retryCount + 1);
+          }
+        }, 160);
+        return;
+      }
+      // 多次重试仍失败时，使用本地战术启发式合法走法无缝兜底，绝不让对局卡死
+      this.isAiThinking = false;
+      const fallbackMove = this.engine.pickHeuristicFallbackMove();
+      if (fallbackMove) {
+        const aiColor = fallbackMove.piece.color;
+        this.engine.makeMove(fallbackMove);
+        this.moveAnimSeq++;
+        this.syncFromEngine();
+        this.applyClockIncrement(aiColor);
+        this.persistCurrentGameSession(true);
+      }
+    };
+
     stockfishService.findBestMove(fen, preset).then((res) => {
-      if (token !== this.searchToken) {
+      if (token !== this.aiSearchToken) {
         return;
       }
       const elapsedMs = Date.now() - requestStartMs;
       const waitMs = Math.max(0, minDelayMs - elapsedMs);
 
       const applyAiResult = () => {
-        if (token !== this.searchToken) {
+        if (
+          token !== this.aiSearchToken ||
+          this.currentScreen !== 'game' ||
+          this.gameMode !== 'ai' ||
+          this.isMatchEnded() ||
+          this.engine.toFen() !== fen
+        ) {
+          if (token === this.aiSearchToken) {
+            this.isAiThinking = false;
+          }
           return;
         }
-        this.isAiThinking = false;
         if (!res.ok || res.bestMoveUci.length < 4) {
+          handleFailureOrRetry();
           return;
         }
+        const legalMove = this.engine.findLegalMoveByUci(res.bestMoveUci);
+        if (!legalMove) {
+          handleFailureOrRetry();
+          return;
+        }
+
+        this.isAiThinking = false;
         this.evalLabel = res.evalLabel;
         this.evalWhiteCp = res.evalWhiteCp;
         this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
         this.evalDepth = res.depth;
         this.recordPlyEvalAndCheckCoach(this.moveHistory.length, res.evalWhiteCp, res.evalWhiteAdvantageRatio);
 
-        const legalMove = this.engine.findLegalMoveByUci(res.bestMoveUci);
-        if (legalMove) {
-          const aiColor = legalMove.piece.color;
-          this.engine.makeMove(legalMove);
-          this.moveAnimSeq++;
-          this.syncFromEngine();
-          this.applyClockIncrement(aiColor);
-        }
+        const aiColor = legalMove.piece.color;
+        this.engine.makeMove(legalMove);
+        this.moveAnimSeq++;
+        this.syncFromEngine();
+        this.applyClockIncrement(aiColor);
+        this.persistCurrentGameSession(true);
       };
 
       if (waitMs > 0) {
-        setTimeout(applyAiResult, waitMs);
+        this.aiRetryTimer = setTimeout(() => {
+          this.aiRetryTimer = -1;
+          applyAiResult();
+        }, waitMs);
       } else {
         applyAiResult();
       }
+    }).catch(() => {
+      handleFailureOrRetry();
     });
   }
 
+  /**
+   * 异步请求 Stockfish 提示：独立 hintSearchToken + 严格校验 FEN/ply/mode，
+   * 彻底修复「提示计算期间落子导致按钮永久失效」与「双人模式旧局面箭头画到新局面」
+   */
   private requestHint(): void {
-    if (this.isAiThinking || this.isHintLoading || this.engine.isGameOver()) {
+    if (this.isAiThinking || this.isHintLoading || this.isMatchEnded() || this.replayPly >= 0) {
       return;
     }
-    const token = ++this.searchToken;
-    const fen = this.engine.toFen();
+    const token = ++this.hintSearchToken;
+    const requestFen = this.engine.toFen();
+    const requestPly = this.moveHistory.length;
+    const requestMode = this.gameMode;
     this.isHintLoading = true;
 
-    stockfishService.findHintMove(fen).then((res) => {
-      if (token !== this.searchToken) {
+    stockfishService.findHintMove(requestFen).then((res) => {
+      if (token === this.hintSearchToken) {
+        this.isHintLoading = false;
+      } else {
         return;
       }
-      this.isHintLoading = false;
+      if (
+        this.currentScreen !== 'game' ||
+        this.replayPly >= 0 ||
+        this.isMatchEnded() ||
+        this.gameMode !== requestMode ||
+        this.moveHistory.length !== requestPly ||
+        this.engine.toFen() !== requestFen
+      ) {
+        return;
+      }
       if (res.ok && res.bestMoveUci.length >= 4) {
         this.evalLabel = res.evalLabel;
         this.evalWhiteCp = res.evalWhiteCp;
@@ -1050,6 +1509,12 @@ struct Index {
           this.hintMove = move;
           this.boardVersion++;
         }
+      } else {
+        this.showStripNotice('暂时未能算出提示，请重试', 2200, false);
+      }
+    }).catch(() => {
+      if (token === this.hintSearchToken) {
+        this.isHintLoading = false;
       }
     });
   }
@@ -1058,16 +1523,16 @@ struct Index {
     if (!this.engine.canUndo()) {
       return;
     }
-    this.searchToken++;
-    stockfishService.stopSearch();
-    this.isAiThinking = false;
-    this.isHintLoading = false;
+    this.cancelAllEngineTasks();
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
     this.dismissCoachBanner();
     this.pendingPromotionMoves = [];
     this.showResultSheet = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.analysisReport = undefined;
     this.moveAnimSeq = 0;
 
     if (this.gameMode === 'ai') {
@@ -1076,13 +1541,320 @@ struct Index {
         this.engine.undoMove();
       }
       this.syncFromEngine();
+      this.persistCurrentGameSession(true);
       if (this.engine.getTurn() !== this.humanColor && !this.engine.isGameOver()) {
-        this.triggerAiMove(320);
+        this.triggerAiMove(320, 0);
       }
     } else {
       this.engine.undoMove();
       this.syncFromEngine();
+      this.persistCurrentGameSession(true);
     }
+  }
+
+  // ===================== 认输与提和 =====================
+
+  private handleResign(): void {
+    if (this.gameMode === 'puzzle' || this.isMatchEnded()) {
+      return;
+    }
+    this.showMatchActionsSheet = false;
+    this.showSettingsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.cancelAllEngineTasks();
+    this.stopClock();
+    this.resignLoser = this.gameMode === 'ai' ? this.humanColor : this.currentTurn;
+    gameSessionService.clearSession();
+    this.recordAiOutcomeIfNeeded();
+    feedbackService.tap();
+    this.showResultSheet = true;
+  }
+
+  private handleOfferDraw(): void {
+    if (this.gameMode === 'puzzle' || this.isMatchEnded() || this.isEvaluatingDrawOffer) {
+      return;
+    }
+    this.showMatchActionsSheet = false;
+    this.showSettingsSheet = false;
+
+    if (this.gameMode === 'local') {
+      this.drawOfferFromColor = this.currentTurn;
+      this.showDrawOfferDialog = true;
+      return;
+    }
+
+    // 人机模式：根据当前局面优势与 AI 难度评估是否接受提和
+    if (this.moveHistory.length < 6) {
+      this.showStripNotice('开局尚早（需满 3 回合），Stockfish 希望继续较量', 2800, false);
+      return;
+    }
+    if (this.moveHistory.length - this.lastAiDrawOfferPly < 2) {
+      this.showStripNotice('刚提议过和棋，请再走几步后再试', 2400, false);
+      return;
+    }
+    this.lastAiDrawOfferPly = this.moveHistory.length;
+
+    const decideWithWhiteCp = (whiteCp: number): void => {
+      if (this.isMatchEnded() || this.gameMode !== 'ai') {
+        return;
+      }
+      const aiSign = this.humanColor === 'w' ? -1 : 1;
+      const aiAdvantageCp = whiteCp * aiSign;
+      const diff = this.selectedDifficultyIdx;
+      const accept =
+        (diff <= 1 && aiAdvantageCp < 120) ||
+        (diff === 2 && (aiAdvantageCp < -40 || (this.moveHistory.length >= 10 && aiAdvantageCp < 75))) ||
+        (diff >= 3 && (aiAdvantageCp < -60 || (this.moveHistory.length >= 16 && aiAdvantageCp < 35)));
+
+      if (accept) {
+        this.cancelAllEngineTasks();
+        this.stopClock();
+        this.agreedDraw = true;
+        gameSessionService.clearSession();
+        this.recordAiOutcomeIfNeeded();
+        this.showStripNotice('Stockfish 接受了你的提和，双方握手言和', 2600, true);
+        this.showResultSheet = true;
+      } else {
+        this.showStripNotice('Stockfish 婉拒提和：当前局面仍具争胜机会', 3000, false);
+      }
+    };
+
+    if (this.evalDepth > 0) {
+      decideWithWhiteCp(this.evalWhiteCp);
+      return;
+    }
+
+    // 若尚未有过引擎评分，快速推演一次再作决定
+    this.isEvaluatingDrawOffer = true;
+    const fen = this.engine.toFen();
+    stockfishService.evaluatePositionQuick(fen, 8, 220).then((res) => {
+      this.isEvaluatingDrawOffer = false;
+      if (this.engine.toFen() === fen) {
+        decideWithWhiteCp(res.ok ? res.evalWhiteCp : 0);
+      }
+    }).catch(() => {
+      this.isEvaluatingDrawOffer = false;
+      decideWithWhiteCp(0);
+    });
+  }
+
+  private acceptLocalDrawOffer(): void {
+    this.showDrawOfferDialog = false;
+    this.cancelAllEngineTasks();
+    this.stopClock();
+    this.agreedDraw = true;
+    gameSessionService.clearSession();
+    feedbackService.tap();
+    this.showResultSheet = true;
+  }
+
+  // ===================== PGN 棋谱导出与分享 =====================
+
+  private computePgnResultToken(): string {
+    if (this.agreedDraw) {
+      return '1/2-1/2';
+    }
+    if (this.resignLoser !== undefined) {
+      return this.resignLoser === 'w' ? '0-1' : '1-0';
+    }
+    if (this.timeoutLoser !== undefined) {
+      return this.timeoutLoser === 'w' ? '0-1' : '1-0';
+    }
+    if (this.gameStatus === 'checkmate') {
+      return this.currentTurn === 'w' ? '0-1' : '1-0';
+    }
+    if (
+      this.gameStatus === 'stalemate' ||
+      this.gameStatus === 'draw_fifty' ||
+      this.gameStatus === 'draw_insufficient' ||
+      this.gameStatus === 'draw_repetition'
+    ) {
+      return '1/2-1/2';
+    }
+    return '*';
+  }
+
+  private openPgnExportSheet(): void {
+    const tc = this.getTimeControl();
+    const tcStr = tc.initialSeconds > 0 ? `${tc.initialSeconds}+${tc.incrementSeconds}` : '-';
+    const isAi = this.gameMode === 'ai';
+    const whiteName = isAi
+      ? (this.humanColor === 'w' ? 'Player' : `Stockfish 11 (${this.getCurrentPreset().label})`)
+      : 'White (Player 1)';
+    const blackName = isAi
+      ? (this.humanColor === 'b' ? 'Player' : `Stockfish 11 (${this.getCurrentPreset().label})`)
+      : 'Black (Player 2)';
+    const termination = this.resignLoser !== undefined
+      ? 'Resignation'
+      : (this.agreedDraw
+        ? 'Draw by agreement'
+        : (this.timeoutLoser !== undefined ? 'Time forfeit' : undefined));
+
+    this.pgnPreviewText = buildPgnString(this.moveHistory, {
+      event: isAi ? 'Atelier Chess 人机对弈' : 'Atelier Chess 同机双人',
+      whiteName: whiteName,
+      blackName: blackName,
+      result: this.computePgnResultToken(),
+      timeControl: tcStr,
+      eco: this.currentOpening ? this.currentOpening.eco : undefined,
+      openingName: this.currentOpening ? this.currentOpening.zhName : undefined,
+      initialFen: this.engine.getInitialFen(),
+      termination: termination
+    });
+    this.pgnFeedbackText = '';
+    this.showMatchActionsSheet = false;
+    this.showSettingsSheet = false;
+    this.showResultSheet = false;
+    this.showPgnSheet = true;
+  }
+
+  private handleCopyPgn(): void {
+    copyPgnToClipboard(this.pgnPreviewText).then((ok: boolean) => {
+      this.pgnFeedbackText = ok ? '✓ PGN 棋谱已复制到系统剪贴板' : '复制失败，请稍后重试';
+    });
+  }
+
+  private handleSavePgnFile(): void {
+    try {
+      const hostCtx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (!hostCtx) {
+        this.pgnFeedbackText = '当前环境不支持导出文件，已建议复制剪贴板';
+        return;
+      }
+      savePgnToFile(hostCtx, this.pgnPreviewText).then((ok: boolean) => {
+        this.pgnFeedbackText = ok ? '✓ 已保存为 .pgn 棋谱文件' : '已取消保存';
+      });
+    } catch (_err) {
+      this.pgnFeedbackText = '导出文件失败，可直接复制 PGN';
+    }
+  }
+
+  private handleSharePgn(): void {
+    try {
+      const hostCtx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (!hostCtx) {
+        this.handleCopyPgn();
+        return;
+      }
+      sharePgnText(hostCtx, this.pgnPreviewText, 'Atelier Chess 棋谱 (PGN)').then((outcome: string) => {
+        if (outcome === 'shared') {
+          this.pgnFeedbackText = '✓ 已调起鸿蒙系统分享';
+        } else if (outcome === 'copied') {
+          this.pgnFeedbackText = '✓ 已自动复制 PGN 棋谱至剪贴板';
+        } else {
+          this.pgnFeedbackText = '分享失败，请尝试复制 PGN';
+        }
+      });
+    } catch (_err) {
+      this.handleCopyPgn();
+    }
+  }
+
+  // ===================== 赛后全盘分析（逐手好棋/失误标注 + 准确率） =====================
+
+  private startFullGameAnalysis(): void {
+    if (this.moveHistory.length === 0 || this.isAnalyzingGame) {
+      return;
+    }
+    if (this.analysisReport !== undefined) {
+      this.showResultSheet = false;
+      this.showAnalysisSummarySheet = true;
+      return;
+    }
+
+    this.cancelAllEngineTasks();
+    const runToken = ++this.analysisRunToken;
+    this.isAnalyzingGame = true;
+    this.analysisDonePlies = 0;
+    this.analysisTotalPlies = this.moveHistory.length + 1;
+    const initFen = this.engine.getInitialFen();
+    const historySnapshot = this.moveHistory.slice();
+
+    runFullGameAnalysis(
+      initFen,
+      historySnapshot,
+      (): boolean => runToken !== this.analysisRunToken,
+      (prog: AnalysisProgress) => {
+        if (runToken === this.analysisRunToken) {
+          this.analysisDonePlies = prog.completedPlies;
+          this.analysisTotalPlies = prog.totalPlies;
+        }
+      }
+    ).then((report: FullGameAnalysisReport | undefined) => {
+      if (runToken !== this.analysisRunToken) {
+        return;
+      }
+      this.isAnalyzingGame = false;
+      if (!report) {
+        return;
+      }
+      this.analysisReport = report;
+      // 同步更新高精度逐手胜势曲线与最大转折手
+      const nextCurve: PlyEvalRecord[] = [{ ply: 0, whiteCp: 0, whiteRatio: 0.5 }];
+      for (const m of report.moves) {
+        nextCurve.push({ ply: m.ply, whiteCp: m.evalAfterWhiteCp, whiteRatio: m.whiteRatioAfter });
+      }
+      this.plyEvalRecords = nextCurve;
+      if (report.turningPointPly > 0) {
+        this.turningPointPly = report.turningPointPly;
+        this.turningPointSwingLabel = report.turningPointSwingLabel;
+      }
+      this.showResultSheet = false;
+      this.showAnalysisSummarySheet = true;
+      setTimeout(() => {
+        this.drawEvalSparkline();
+      }, 60);
+    }).catch(() => {
+      if (runToken === this.analysisRunToken) {
+        this.isAnalyzingGame = false;
+      }
+    });
+  }
+
+  private getAnalysisColorForQuality(q: MoveQuality): string {
+    const isDark = this.t().isDark;
+    if (q === 'brilliant') {
+      return isDark ? '#F5CE6B' : '#B8841E';
+    }
+    if (q === 'best') {
+      return isDark ? '#6EE2B2' : '#1E7A5D';
+    }
+    if (q === 'good') {
+      return this.t().inkMuted;
+    }
+    if (q === 'inaccuracy') {
+      return isDark ? '#F0B85A' : '#C9851E';
+    }
+    if (q === 'mistake') {
+      return isDark ? '#FF9466' : '#D95D2B';
+    }
+    return this.t().checkStamp;
+  }
+
+  private getAnalyzedMoveAtIdx(idx: number): AnalyzedMoveItem | undefined {
+    if (!this.analysisReport || idx < 0 || idx >= this.analysisReport.moves.length) {
+      return undefined;
+    }
+    return this.analysisReport.moves[idx];
+  }
+
+  private getReplayCritiqueText(): string {
+    if (this.replayPly <= 0 || !this.analysisReport) {
+      return `复盘浏览 · 第 ${this.replayPly} / ${this.moveHistory.length} 手`;
+    }
+    const item = this.getAnalyzedMoveAtIdx(this.replayPly - 1);
+    if (!item) {
+      return `复盘浏览 · 第 ${this.replayPly} / ${this.moveHistory.length} 手`;
+    }
+    const lossTxt = item.cpLoss >= 20 ? ` (-${(item.cpLoss / 100.0).toFixed(1)})` : '';
+    if (
+      item.bestSan.length > 0 &&
+      item.bestSan !== item.san &&
+      (item.quality === 'inaccuracy' || item.quality === 'mistake' || item.quality === 'blunder')
+    ) {
+      return `${item.san}${item.badge} ${item.label}${lossTxt} · 推荐 ${item.bestSan}`;
+    }
+    return `${item.san}${item.badge} ${item.label}${lossTxt}`;
   }
 
   private handleDockAction(actionId: string): void {
@@ -1093,6 +1865,12 @@ struct Index {
         this.enterReplayAt(this.replayPly - 1);
       } else if (actionId === 'replay_next') {
         this.enterReplayAt(this.replayPly + 1);
+      } else if (actionId === 'replay_analysis') {
+        if (this.analysisReport) {
+          this.showAnalysisSummarySheet = true;
+        } else {
+          this.startFullGameAnalysis();
+        }
       } else if (actionId === 'replay_exit') {
         this.exitReplay();
       }
@@ -1103,6 +1881,8 @@ struct Index {
       this.handleUndo();
     } else if (actionId === 'hint') {
       this.requestHint();
+    } else if (actionId === 'match_actions') {
+      this.showMatchActionsSheet = true;
     } else if (actionId === 'puzzle_hint') {
       const puzzle = this.getCurrentPuzzle();
       const expected = puzzle.solutionUci[this.puzzleStep];
@@ -1120,7 +1900,8 @@ struct Index {
     } else if (actionId === 'next_puzzle') {
       this.startPuzzle(this.currentPuzzleIdx + 1);
     } else if (actionId === 'tabletop') {
-      this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+      const nextOrient: TabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+      appSettingsService.setTabletopOrientation(nextOrient);
       this.boardVersion++;
     } else if (actionId === 'reset') {
       this.startMatch(this.gameMode);
@@ -1133,9 +1914,16 @@ struct Index {
     if (this.replayPly >= 0) {
       return [
         { id: 'replay_start', symbol: '⏮', label: '开局', disabled: this.replayPly <= 0 },
-        { id: 'replay_prev', symbol: '◀', label: '上一步', disabled: this.replayPly <= 0 },
-        { id: 'replay_next', symbol: '▶', label: '下一步', disabled: this.replayPly >= this.moveHistory.length },
-        { id: 'replay_exit', symbol: '✕', label: '退出复盘', active: true }
+        { id: 'replay_prev', symbol: '◀', label: '上步', disabled: this.replayPly <= 0 },
+        { id: 'replay_next', symbol: '▶', label: '下步', disabled: this.replayPly >= this.moveHistory.length },
+        {
+          id: 'replay_analysis',
+          symbol: this.isAnalyzingGame ? '◌' : '✦',
+          label: this.analysisReport ? '报告' : '分析',
+          active: this.analysisReport !== undefined,
+          disabled: this.isAnalyzingGame
+        },
+        { id: 'replay_exit', symbol: '✕', label: '退出', active: true }
       ];
     }
     if (this.gameMode === 'puzzle') {
@@ -1152,16 +1940,22 @@ struct Index {
         { id: 'next_puzzle', symbol: '▸', label: '下一题', active: this.puzzleSolvedCurrent }
       ];
     }
-    const canUndo = this.engine.canUndo() && !this.isHintLoading && this.timeoutLoser === undefined;
+    const canUndo = this.engine.canUndo() && !this.isHintLoading && !this.isMatchEnded();
     if (this.gameMode === 'ai') {
       return [
         { id: 'undo', symbol: '↶', label: '悔棋', disabled: !canUndo },
         {
           id: 'hint',
           symbol: this.isHintLoading ? '◌' : '✦',
-          label: this.isHintLoading ? '推演中' : '提示',
+          label: this.isHintLoading ? '推演' : '提示',
           active: this.hintMove !== undefined,
           disabled: this.isAiThinking || this.isMatchEnded()
+        },
+        {
+          id: 'match_actions',
+          symbol: '🏳',
+          label: '和/认输',
+          active: this.showMatchActionsSheet
         },
         { id: 'reset', symbol: '↻', label: '重开' },
         { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
@@ -1176,6 +1970,12 @@ struct Index {
         label: isFace ? '面对面' : '同向',
         active: isFace
       },
+      {
+        id: 'match_actions',
+        symbol: '🏳',
+        label: '和/认输',
+        active: this.showMatchActionsSheet
+      },
       { id: 'reset', symbol: '↻', label: '重开' },
       { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
     ];
@@ -1183,10 +1983,18 @@ struct Index {
 
   private getStatusSubtitle(): string {
     if (this.replayPly >= 0) {
-      return `复盘浏览 · 第 ${this.replayPly} / ${this.moveHistory.length} 手`;
+      return this.getReplayCritiqueText();
     }
     if (this.gameMode === 'puzzle') {
-      return this.puzzleSolvedCurrent ? '绝杀通关' : this.getCurrentPuzzle().title;
+      return this.puzzleSolvedCurrent
+        ? (this.engine.getGameStatus() === 'checkmate' ? '绝杀通关' : '战术破解')
+        : this.getCurrentPuzzle().title;
+    }
+    if (this.agreedDraw) {
+      return '双方协议和棋';
+    }
+    if (this.resignLoser !== undefined) {
+      return this.resignLoser === 'w' ? '白方认输 · 黑方胜' : '黑方认输 · 白方胜';
     }
     if (this.timeoutLoser !== undefined) {
       return this.timeoutLoser === 'w' ? '白方超时 · 黑方胜' : '黑方超时 · 白方胜';
@@ -1217,7 +2025,13 @@ struct Index {
 
   private getGameOverHeadline(): string {
     if (this.gameMode === 'puzzle' && this.puzzleSolvedCurrent) {
-      return '绝杀通关';
+      return this.engine.getGameStatus() === 'checkmate' ? '绝杀通关' : '战术破解';
+    }
+    if (this.agreedDraw) {
+      return '协议和棋';
+    }
+    if (this.resignLoser !== undefined) {
+      return this.resignLoser === 'w' ? '黑方胜出' : '白方胜出';
     }
     if (this.timeoutLoser !== undefined) {
       return this.timeoutLoser === 'w' ? '黑方胜出' : '白方胜出';
@@ -1231,7 +2045,15 @@ struct Index {
   private getGameOverSubtitle(): string {
     if (this.gameMode === 'puzzle' && this.puzzleSolvedCurrent) {
       const p = this.getCurrentPuzzle();
-      return `PUZZLE ${p.indexLabel} · ${p.title}`;
+      return this.isDailyPuzzleRun
+        ? `DAILY ${formatDateDisplay(getTodayDateKey())} · ${p.title}`
+        : `PUZZLE ${p.indexLabel} · ${p.title}`;
+    }
+    if (this.agreedDraw) {
+      return 'DRAW BY AGREEMENT · 握手言和';
+    }
+    if (this.resignLoser !== undefined) {
+      return 'RESIGNATION · 投子认输';
     }
     if (this.timeoutLoser !== undefined) {
       return 'FLAG FALL · 超时判负';
@@ -1345,6 +2167,22 @@ struct Index {
         this.PromotionGlassOverlay()
       }
 
+      if (this.showMatchActionsSheet) {
+        this.MatchActionsGlassOverlay()
+      }
+
+      if (this.showDrawOfferDialog) {
+        this.DrawOfferGlassOverlay()
+      }
+
+      if (this.showPgnSheet) {
+        this.PgnExportGlassOverlay()
+      }
+
+      if (this.showAnalysisSummarySheet) {
+        this.AnalysisSummaryGlassOverlay()
+      }
+
       if (this.showSettingsSheet) {
         this.SettingsGlassOverlay()
       }
@@ -1383,8 +2221,58 @@ struct Index {
   @Builder
   CinematicHomeView() {
     Column() {
-      // 顶部栏：右侧深浅双主题胶囊 + 设置按钮（左上留白，让主标题上移舒展）
+      // 顶部栏：左侧每日一题高透玻璃胶囊 + 右侧深浅双主题胶囊 + 设置按钮
       Row() {
+        // 左侧：每日一题快捷入口（0vp 额外纵向占用，绝不遮挡中央海洋双棋子）
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 6 }) {
+            Text(this.isTodayDailySolved() ? '✓' : '✦')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.isTodayDailySolved() ? this.t().accent : (this.t().isDark ? '#F3CF74' : '#B8892E'))
+            Text(this.isTodayDailySolved() ? '今日已破' : '每日一题')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+              .letterSpacing(0.6)
+          }
+          .height(36)
+          .padding({ left: 12, right: 13 })
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.dailyBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '62%',
+            causticWidth: '42%'
+          })
+        }
+        .height(36)
+        .scale({ x: this.dailyBtnPressed ? 0.92 : 1.0, y: this.dailyBtnPressed ? 0.92 : 1.0 })
+        .animation({
+          duration: this.dailyBtnPressed ? 90 : 360,
+          curve: this.dailyBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.dailyBtnPressed = true;
+            feedbackService.tap();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.dailyBtnPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.startDailyPuzzle();
+        })
+
         Blank()
 
         // 深浅双主题一键切换高透液态玻璃胶囊
@@ -1543,7 +2431,7 @@ struct Index {
                 themeMode: this.themeMode,
                 useAccentThumb: false,
                 onSelect: (idx: number) => {
-                  this.humanColor = idx === 0 ? 'w' : 'b';
+                  appSettingsService.setHumanColor(idx === 0 ? 'w' : 'b');
                 }
               })
             }
@@ -1555,7 +2443,7 @@ struct Index {
               barHeight: 34,
               themeMode: this.themeMode,
               onSelect: (idx: number) => {
-                this.selectedDifficultyIdx = idx;
+                appSettingsService.setDifficultyIdx(idx);
               }
             })
 
@@ -1574,7 +2462,7 @@ struct Index {
                   barHeight: 28,
                   themeMode: this.themeMode,
                   onSelect: (idx: number) => {
-                    this.selectedTimeControlIdx = idx;
+                    appSettingsService.setTimeControlIdx(idx);
                   }
                 })
               }
@@ -1583,6 +2471,80 @@ struct Index {
             .width('100%')
           }
           .width('100%')
+        }
+
+        // 若存在未完对局，显示轻盈悬浮「继续上一局」高透光学玻璃条（无未完局时不占任何高度）
+        if (this.hasSavedGame && this.savedGameSummary.length > 0) {
+          Stack({ alignContent: Alignment.Center }) {
+            Row({ space: 10 }) {
+              Text('▶')
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
+
+              Column({ space: 1 }) {
+                Text('继续上一局')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().inkPrimary)
+                Text(this.savedGameSummary)
+                  .fontSize(10.5)
+                  .fontColor(this.t().inkMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text('续战 →')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+
+              Text('✕')
+                .fontSize(12)
+                .fontColor(this.t().inkMuted)
+                .padding({ left: 6, right: 2, top: 4, bottom: 4 })
+                .onClick(() => {
+                  feedbackService.tap();
+                  gameSessionService.clearSession();
+                })
+            }
+            .width('100%')
+            .height(46)
+            .padding({ left: 18, right: 14 })
+            .borderRadius(AtelierMetrics.PILL_RADIUS)
+            .backgroundEffect({
+              radius: glassBlurRadius(false, this.t().isDark),
+              saturation: glassSaturation(this.t()),
+              brightness: glassBrightness(this.t()),
+              color: this.resumeBtnPressed ? this.t().glassClearPressed : this.t().accentSoftFill
+            })
+            .shadow({ radius: 22, color: this.t().glassShadow, offsetX: 0, offsetY: 8 })
+
+            GlassOpticalRim({
+              themeMode: this.themeMode,
+              cornerRadius: AtelierMetrics.PILL_RADIUS,
+              specularWidth: '66%',
+              causticWidth: '48%'
+            })
+          }
+          .width('100%')
+          .height(46)
+          .scale({ x: this.resumeBtnPressed ? 0.97 : 1.0, y: this.resumeBtnPressed ? 0.97 : 1.0 })
+          .animation({
+            duration: this.resumeBtnPressed ? AtelierMetrics.GLASS_PRESS_MS : AtelierMetrics.GLASS_SPRING_MS,
+            curve: this.resumeBtnPressed ? Curve.EaseOut : curves.springMotion(0.38, 0.74)
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.resumeBtnPressed = true;
+              feedbackService.tap();
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.resumeBtnPressed = false;
+            }
+          })
+          .onClick(() => {
+            this.resumeSavedGame(false);
+          })
         }
 
         // 2. 主行动按钮（人机对弈）
@@ -1652,11 +2614,11 @@ struct Index {
             }
           })
           .onClick(() => {
-            this.tabletopOrientation = 'face_to_face';
+            appSettingsService.setTabletopOrientation('face_to_face');
             this.startMatch('local');
           })
 
-          // 右：精选战术残局（12 道经典杀棋）
+          // 右：精选战术残局（60+ 道经典与 Lichess 战术题）
           Stack({ alignContent: Alignment.Center }) {
             Row({ space: 9 }) {
               Text('✦')
@@ -1668,7 +2630,7 @@ struct Index {
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.t().inkPrimary)
-                Text(`已破 ${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${CHESS_PUZZLES.length}`)
+                Text(`已破 ${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${this.allPuzzles.length}`)
                   .fontSize(10.5)
                   .fontColor(this.t().inkMuted)
               }
@@ -1791,9 +2753,11 @@ struct Index {
         Column({ space: 2 }) {
           Text(
             this.replayPly >= 0
-              ? 'REPLAY  ·  无损步数复盘'
+              ? (this.analysisReport ? 'ANALYSIS  ·  赛后全盘分析复盘' : 'REPLAY  ·  无损步数复盘')
               : (this.gameMode === 'puzzle'
-                ? `PUZZLE ${this.getCurrentPuzzle().indexLabel} · ${this.getCurrentPuzzle().themeTag}`
+                ? (this.isDailyPuzzleRun
+                  ? `DAILY ${formatDateDisplay(getTodayDateKey())} · ${this.getCurrentPuzzle().themeTag}`
+                  : `PUZZLE ${this.getCurrentPuzzle().indexLabel} · ${this.getCurrentPuzzle().themeTag}`)
                 : (this.gameMode === 'ai'
                   ? `STOCKFISH · ${this.getCurrentPreset().label}`
                   : (this.tabletopOrientation === 'face_to_face' ? 'TABLETOP · 面对面 180°' : 'TABLETOP · 经典同向')))
@@ -1809,7 +2773,7 @@ struct Index {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(
-              (this.gameStatus === 'check' || this.gameStatus === 'checkmate' || this.timeoutLoser !== undefined)
+              (this.gameStatus === 'check' || this.gameStatus === 'checkmate' || this.timeoutLoser !== undefined || this.resignLoser !== undefined)
                 ? this.t().checkStamp
                 : this.t().inkPrimary
             )
@@ -1895,7 +2859,7 @@ struct Index {
               this.replayPly >= 0
                 ? `${this.replayPly}/${this.moveHistory.length}`
                 : (this.gameMode === 'puzzle'
-                  ? `${this.currentPuzzleIdx + 1}/${CHESS_PUZZLES.length}`
+                  ? (this.isDailyPuzzleRun ? '每日' : `${this.currentPuzzleIdx + 1}/${this.allPuzzles.length}`)
                   : (this.gameMode === 'ai'
                     ? (this.proModeEnabled ? this.evalLabel : this.getFriendlyEvalLabel())
                     : `#${this.moveNumber}`))
@@ -1964,12 +2928,14 @@ struct Index {
         Row().height(8)
       }
 
-      // 4. 悬空圆角双主题棋盘（仅在专业模式开启态势透视时叠加战术光学层）
+      // 4. 悬空圆角双主题棋盘（支持 5 套棋盘皮肤与 4 套棋子皮肤，保留全部 GPU 落盘光效与态势透视）
       ChessBoardCanvas({
         boardVersion: this.boardVersion,
         moveAnimSeq: this.moveAnimSeq,
         tacticalSightEnabled: this.proModeEnabled && this.tacticalSightEnabled,
         themeMode: this.themeMode,
+        boardSkinId: this.boardSkinId,
+        pieceSkinId: this.pieceSkinId,
         boardSize: this.boardSizeVp,
         boardFlipped: this.boardFlipped,
         gameMode: this.gameMode,
@@ -2117,7 +3083,11 @@ struct Index {
                         .fontSize(11)
                         .fontColor(this.t().inkSubtle)
                     }
-                    Text(rec.san)
+                    Text(
+                      this.getAnalyzedMoveAtIdx(idx)
+                        ? `${rec.san}${this.getAnalyzedMoveAtIdx(idx)!.badge}`
+                        : rec.san
+                    )
                       .fontSize(12)
                       .fontWeight(
                         (this.replayPly >= 0 ? idx === this.replayPly - 1 : idx === this.moveHistory.length - 1)
@@ -2125,9 +3095,15 @@ struct Index {
                           : FontWeight.Regular
                       )
                       .fontColor(
-                        (this.replayPly >= 0 ? idx === this.replayPly - 1 : idx === this.moveHistory.length - 1)
-                          ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
-                          : this.t().inkPrimary
+                        this.getAnalyzedMoveAtIdx(idx) &&
+                        (this.getAnalyzedMoveAtIdx(idx)!.quality === 'blunder' ||
+                          this.getAnalyzedMoveAtIdx(idx)!.quality === 'mistake' ||
+                          this.getAnalyzedMoveAtIdx(idx)!.quality === 'inaccuracy' ||
+                          this.getAnalyzedMoveAtIdx(idx)!.quality === 'brilliant')
+                          ? this.getAnalysisColorForQuality(this.getAnalyzedMoveAtIdx(idx)!.quality)
+                          : ((this.replayPly >= 0 ? idx === this.replayPly - 1 : idx === this.moveHistory.length - 1)
+                            ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                            : this.t().inkPrimary)
                       )
                       .backgroundColor(
                         (this.replayPly >= 0 ? idx === this.replayPly - 1 : idx === this.moveHistory.length - 1)
@@ -2144,7 +3120,7 @@ struct Index {
                     this.enterReplayAt(idx + 1);
                   })
                 }
-              }, (rec: MoveRecord, idx: number) => `${this.themeMode}_${this.replayPly}_${idx}_${rec.uci}`)
+              }, (rec: MoveRecord, idx: number) => `${this.themeMode}_${this.replayPly}_${this.analysisReport ? 'a' : 'n'}_${idx}_${rec.uci}`)
             }
             .listDirection(Axis.Horizontal)
             .scrollBar(BarState.Off)
@@ -2200,12 +3176,12 @@ struct Index {
         .height(8)
         .borderRadius(AtelierMetrics.PILL_RADIUS)
         .backgroundColor(
-          this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
+          this.currentTurn === this.getStripColor(isTopStrip) && !this.isMatchEnded()
             ? this.t().accent
             : this.t().evalTrackBg
         )
         .shadow(
-          this.currentTurn === this.getStripColor(isTopStrip) && !this.engine.isGameOver()
+          this.currentTurn === this.getStripColor(isTopStrip) && !this.isMatchEnded()
             ? { radius: 10, color: this.t().accentGlow, offsetX: 0, offsetY: 0 }
             : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
         )
@@ -2441,14 +3417,15 @@ struct Index {
                 .width('100%')
 
               LiquidSlidingSegment({
-                options: this.themeLabels,
-                selectedIndex: this.themeMode === 'light' ? 0 : 1,
-                trackHeight: 42,
+                options: this.themePrefLabels,
+                selectedIndex: this.getThemePreferenceIndex(),
+                trackHeight: 40,
                 compact: false,
                 themeMode: this.themeMode,
                 useAccentThumb: true,
                 onSelect: (idx: number) => {
-                  this.setTheme(idx === 0 ? 'light' : 'dark');
+                  const nextPref: ThemePreference = idx === 1 ? 'light' : (idx === 2 ? 'dark' : 'system');
+                  this.setThemePreference(nextPref);
                 }
               })
             }
@@ -2464,7 +3441,7 @@ struct Index {
               LiquidSlidingSegment({
                 options: this.modeLabels,
                 selectedIndex: this.gameMode === 'ai' ? 0 : 1,
-                trackHeight: 44,
+                trackHeight: 42,
                 compact: false,
                 themeMode: this.themeMode,
                 useAccentThumb: true,
@@ -2489,10 +3466,10 @@ struct Index {
                 LiquidSlidingChipBar({
                   labels: this.difficultyLabels,
                   selectedIndex: this.selectedDifficultyIdx,
-                  barHeight: 38,
+                  barHeight: 36,
                   themeMode: this.themeMode,
                   onSelect: (idx: number) => {
-                    this.selectedDifficultyIdx = idx;
+                    appSettingsService.setDifficultyIdx(idx);
                   }
                 })
               }
@@ -2503,17 +3480,31 @@ struct Index {
               )
             }
 
+            // 局内实时预览切换棋盘与棋子皮肤
+            Column({ space: 8 }) {
+              Text('棋盘与棋子皮肤  ·  SKINS')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkMuted)
+                .letterSpacing(1.2)
+                .width('100%')
+              this.BoardSkinSelectorRow()
+              this.PieceSkinSelectorRow()
+            }
+            .width('100%')
+
             Row({ space: 10 }) {
               Row() {
                 SpringPillButton({
                   label: this.boardFlipped ? '还原棋盘方向' : '翻转棋盘 180°',
                   styleVariant: 'glass',
-                  btnHeight: 46,
+                  btnHeight: 44,
                   fontSizeVp: 13,
                   themeMode: this.themeMode,
                   onAction: () => {
                     this.boardFlipped = !this.boardFlipped;
                     this.boardVersion++;
+                    this.persistCurrentGameSession(true);
                     this.showSettingsSheet = false;
                   }
                 })
@@ -2525,12 +3516,14 @@ struct Index {
                   SpringPillButton({
                     label: this.tabletopOrientation === 'face_to_face' ? '切至同向视角' : '切至面对面',
                     styleVariant: 'primary',
-                    btnHeight: 46,
+                    btnHeight: 44,
                     fontSizeVp: 13,
                     themeMode: this.themeMode,
                     onAction: () => {
-                      this.tabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                      const nextOrient: TabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
+                      appSettingsService.setTabletopOrientation(nextOrient);
                       this.boardVersion++;
+                      this.persistCurrentGameSession(true);
                       this.showSettingsSheet = false;
                     }
                   })
@@ -2538,11 +3531,11 @@ struct Index {
                   SpringPillButton({
                     label: this.humanColor === 'w' ? '换执黑重开' : '换执白重开',
                     styleVariant: 'primary',
-                    btnHeight: 46,
+                    btnHeight: 44,
                     fontSizeVp: 13,
                     themeMode: this.themeMode,
                     onAction: () => {
-                      this.humanColor = this.humanColor === 'w' ? 'b' : 'w';
+                      appSettingsService.setHumanColor(this.humanColor === 'w' ? 'b' : 'w');
                       this.startMatch('ai');
                     }
                   })
@@ -2551,6 +3544,58 @@ struct Index {
               .layoutWeight(1)
             }
             .width('100%')
+
+            // 认输 / 提和 / 导出 PGN 快捷操作行
+            if (this.gameMode !== 'puzzle') {
+              Row({ space: 8 }) {
+                if (!this.isMatchEnded()) {
+                  Row() {
+                    SpringPillButton({
+                      label: '½ 提和',
+                      styleVariant: 'glass',
+                      btnHeight: 40,
+                      fontSizeVp: 12.5,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.handleOfferDraw();
+                      }
+                    })
+                  }
+                  .layoutWeight(1)
+
+                  Row() {
+                    SpringPillButton({
+                      label: '🏳 认输',
+                      styleVariant: 'glass',
+                      btnHeight: 40,
+                      fontSizeVp: 12.5,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.handleResign();
+                      }
+                    })
+                  }
+                  .layoutWeight(1)
+                }
+
+                if (this.moveHistory.length > 0) {
+                  Row() {
+                    SpringPillButton({
+                      label: '⎘ 导出 PGN',
+                      styleVariant: 'subtle',
+                      btnHeight: 40,
+                      fontSizeVp: 12.5,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.openPgnExportSheet();
+                      }
+                    })
+                  }
+                  .layoutWeight(1)
+                }
+              }
+              .width('100%')
+            }
 
             // 局内快捷切换专业模式
             Row({ space: 12 }) {
@@ -2653,8 +3698,8 @@ struct Index {
               .fontColor(this.t().inkMuted)
               .margin({ bottom: 4 })
 
-            // 人机终局专属：整局胜势曲线 + 最大转折手标记
-            if (this.gameMode === 'ai' && this.plyEvalRecords.length >= 3) {
+            // 人机 / 全盘分析终局专属：整局胜势曲线 + 准确率摘要
+            if (this.gameMode !== 'puzzle' && this.plyEvalRecords.length >= 3) {
               Column({ space: 6 }) {
                 Canvas(this.sparklineCtx)
                   .width('100%')
@@ -2668,7 +3713,21 @@ struct Index {
                     this.drawEvalSparkline();
                   })
 
-                if (this.turningPointPly > 0) {
+                if (this.analysisReport) {
+                  Row({ space: 12 }) {
+                    Text(`白方准确率 ${this.analysisReport.whiteStats.accuracy.toFixed(1)}%`)
+                      .fontSize(11.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                    Text('·')
+                      .fontSize(11.5)
+                      .fontColor(this.t().inkSubtle)
+                    Text(`黑方准确率 ${this.analysisReport.blackStats.accuracy.toFixed(1)}%`)
+                      .fontSize(11.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.t().inkPrimary)
+                  }
+                } else if (this.turningPointPly > 0) {
                   Text(`胜势走势 · 最大转折 第 ${Math.ceil(this.turningPointPly / 2)} 回合 (${this.turningPointSwingLabel})`)
                     .fontSize(11)
                     .fontWeight(FontWeight.Medium)
@@ -2679,13 +3738,41 @@ struct Index {
               .margin({ bottom: 4 })
             }
 
+            if (this.isAnalyzingGame) {
+              Column({ space: 6 }) {
+                Text(`Stockfish 赛后全盘深度分析中 · ${this.analysisDonePlies} / ${Math.max(1, this.analysisTotalPlies)}`)
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                Row() {
+                  Row()
+                    .width(`${Math.round((this.analysisDonePlies / Math.max(1, this.analysisTotalPlies)) * 100)}%`)
+                    .height('100%')
+                    .borderRadius(3)
+                    .backgroundColor(this.t().accent)
+                    .animation({ duration: 160, curve: Curve.EaseOut })
+                }
+                .width('100%')
+                .height(4)
+                .borderRadius(3)
+                .backgroundColor(this.t().evalTrackBg)
+              }
+              .width('100%')
+              .padding({ top: 4, bottom: 4 })
+            }
+
             if (this.gameMode === 'puzzle') {
               CinematicGoldButton({
                 icon: '▸',
-                label: '下一道残局',
+                label: this.isDailyPuzzleRun ? '挑战残局题库' : '下一道残局',
                 themeMode: this.themeMode,
                 onAction: () => {
-                  this.startPuzzle(this.currentPuzzleIdx + 1);
+                  if (this.isDailyPuzzleRun) {
+                    this.showResultSheet = false;
+                    this.showPuzzleBrowser = true;
+                  } else {
+                    this.startPuzzle(this.currentPuzzleIdx + 1);
+                  }
                 }
               })
 
@@ -2710,40 +3797,70 @@ struct Index {
                 }
               })
 
-              if (this.gameMode === 'ai' && this.turningPointPly > 0) {
+              if (this.moveHistory.length > 0) {
                 SpringPillButton({
-                  label: `⚡ 定位最大转折手（第 ${Math.ceil(this.turningPointPly / 2)} 回合）`,
+                  label: this.isAnalyzingGame
+                    ? `◌ 正在全盘分析 (${this.analysisDonePlies}/${Math.max(1, this.analysisTotalPlies)})`
+                    : (this.analysisReport ? '✦ 查看全盘分析报告' : '✦ 赛后全盘分析（标注好棋与准确率）'),
                   styleVariant: 'subtle',
                   btnHeight: 44,
                   fontSizeVp: 13.5,
                   themeMode: this.themeMode,
                   onAction: () => {
-                    this.enterReplayAt(this.turningPointPly);
-                  }
-                })
-              } else if (this.moveHistory.length > 0) {
-                SpringPillButton({
-                  label: '复盘本局棋谱',
-                  styleVariant: 'subtle',
-                  btnHeight: 46,
-                  fontSizeVp: 14,
-                  themeMode: this.themeMode,
-                  onAction: () => {
-                    this.enterReplayAt(this.moveHistory.length);
+                    this.startFullGameAnalysis();
                   }
                 })
               }
 
-              SpringPillButton({
-                label: '返回首页',
-                styleVariant: 'glass',
-                btnHeight: 46,
-                fontSizeVp: 14,
-                themeMode: this.themeMode,
-                onAction: () => {
-                  this.returnHome();
+              Row({ space: 10 }) {
+                if (this.moveHistory.length > 0) {
+                  Row() {
+                    SpringPillButton({
+                      label: '⎘ 导出 PGN',
+                      styleVariant: 'glass',
+                      btnHeight: 44,
+                      fontSizeVp: 13,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.openPgnExportSheet();
+                      }
+                    })
+                  }
+                  .layoutWeight(1)
                 }
-              })
+
+                Row() {
+                  SpringPillButton({
+                    label: this.moveHistory.length > 0 ? '复盘棋谱' : '返回首页',
+                    styleVariant: 'glass',
+                    btnHeight: 44,
+                    fontSizeVp: 13,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      if (this.moveHistory.length > 0) {
+                        this.enterReplayAt(this.turningPointPly > 0 ? this.turningPointPly : this.moveHistory.length);
+                      } else {
+                        this.returnHome();
+                      }
+                    }
+                  })
+                }
+                .layoutWeight(1)
+              }
+              .width('100%')
+
+              if (this.moveHistory.length > 0) {
+                SpringPillButton({
+                  label: '返回首页',
+                  styleVariant: 'glass',
+                  btnHeight: 42,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.returnHome();
+                  }
+                })
+              }
             }
           }
           .width('100%')
@@ -2834,7 +3951,7 @@ struct Index {
               this.StatCell(`${this.statsTotalGames}`, '人机对局')
               this.StatCell(`${this.statsWins}`, '胜场')
               this.StatCell(`${this.statsBestStreak}`, '最高连胜')
-              this.StatCell(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)}/${CHESS_PUZZLES.length}`, '残局通关')
+              this.StatCell(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)}/${this.allPuzzles.length}`, '残局通关')
             }
             .width('100%')
           }
@@ -2899,25 +4016,55 @@ struct Index {
             .height(64)
           }
 
-          // 分组二：视觉主题
+          // 分组三：视觉主题（支持跟随系统深浅色自动切换）
           this.SettingsSectionLabel('视觉主题  ·  APPEARANCE')
           LiquidGlassCard({ themeMode: this.themeMode }) {
             Column({ space: 10 }) {
               LiquidSlidingSegment({
-                options: this.themeLabels,
-                selectedIndex: this.themeMode === 'light' ? 0 : 1,
+                options: this.themePrefLabels,
+                selectedIndex: this.getThemePreferenceIndex(),
                 trackHeight: 42,
                 compact: false,
                 themeMode: this.themeMode,
                 useAccentThumb: true,
                 onSelect: (idx: number) => {
-                  this.setTheme(idx === 0 ? 'light' : 'dark');
+                  const nextPref: ThemePreference = idx === 1 ? 'light' : (idx === 2 ? 'dark' : 'system');
+                  this.setThemePreference(nextPref);
                 }
               })
-              Text(this.themeMode === 'light' ? '素影 · 晨海浮光跃金与高透光学玻璃' : '影金 · 深海月夜与暖金流光')
+              Text(
+                this.themePreference === 'system'
+                  ? `跟随系统 · 当前已自动适配${this.themeMode === 'dark' ? '影金暗色' : '素影浅色'}`
+                  : (this.themeMode === 'light' ? '素影 · 晨海浮光跃金与高透光学玻璃' : '影金 · 深海月夜与暖金流光')
+              )
                 .fontSize(11.5)
                 .fontColor(this.t().inkMuted)
                 .width('100%')
+            }
+            .padding({ top: 12, bottom: 12 })
+          }
+
+          // 分组四：棋盘与棋子皮肤
+          this.SettingsSectionLabel('棋盘与棋子皮肤  ·  BOARD & PIECES')
+          LiquidGlassCard({ themeMode: this.themeMode }) {
+            Column({ space: 12 }) {
+              Text('棋盘材质')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkMuted)
+                .width('100%')
+              this.BoardSkinSelectorRow()
+
+              Divider()
+                .strokeWidth(0.6)
+                .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
+
+              Text('棋子造型')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkMuted)
+                .width('100%')
+              this.PieceSkinSelectorRow()
             }
             .padding({ top: 12, bottom: 12 })
           }
@@ -3042,15 +4189,15 @@ struct Index {
   }
 
   // =========================================================================
-  // 精选战术残局画廊（12 道经典杀棋题，复用根部舞台 + List 虚拟化 + fastGlass 120Hz 零卡顿）
+  // 精选战术残局画廊（每日一题 + Lichess 免费题库扩展 + 60+ 题分类筛选 + 120Hz 虚拟化列表）
   // =========================================================================
   @Builder
-  PuzzleListCard(puzzle: ChessPuzzle, idx: number, solved: boolean) {
+  PuzzleListCard(puzzle: ChessPuzzle, solved: boolean) {
     LiquidGlassCard({ themeMode: this.themeMode, cardRadius: 20, padH: 16, padV: 14, fastGlass: true }) {
       Row({ space: 14 }) {
         Stack({ alignContent: Alignment.Center }) {
           Text(solved ? '✓' : puzzle.indexLabel)
-            .fontSize(14)
+            .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor(
               solved
@@ -3069,13 +4216,28 @@ struct Index {
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.t().inkPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
             Text(puzzle.difficulty === 1 ? '★' : (puzzle.difficulty === 2 ? '★★' : '★★★'))
               .fontSize(10.5)
               .fontColor(this.t().isDark ? '#F3CF74' : '#B8892E')
           }
-          Text(puzzle.themeTag)
-            .fontSize(11.5)
-            .fontColor(this.t().inkMuted)
+          .width('100%')
+
+          Row({ space: 8 }) {
+            Text(puzzle.themeTag)
+              .fontSize(11.5)
+              .fontColor(this.t().inkMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(`${puzzle.rating}`)
+              .fontSize(10.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkSubtle)
+          }
+          .width('100%')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -3087,7 +4249,7 @@ struct Index {
       .width('100%')
       .onClick(() => {
         feedbackService.tap();
-        this.startPuzzle(idx);
+        this.startPuzzleById(puzzle.id);
       })
     }
   }
@@ -3142,11 +4304,11 @@ struct Index {
         })
 
         Column({ space: 2 }) {
-          Text('TACTICAL PUZZLES')
+          Text('TACTICAL PUZZLES · LICHESS')
             .fontSize(10)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.t().accent)
-            .letterSpacing(2.0)
+            .letterSpacing(1.8)
           Text('残局研习')
             .fontSize(22)
             .fontWeight(FontWeight.Medium)
@@ -3156,7 +4318,7 @@ struct Index {
 
         Blank()
 
-        Text(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${CHESS_PUZZLES.length}`)
+        Text(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${this.allPuzzles.length}`)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
@@ -3167,24 +4329,131 @@ struct Index {
       .width('100%')
       .padding({ left: 20, right: 20, top: this.getTopSafeVp() + 8, bottom: 10 })
 
-      // 虚拟化 List 列表 + fastGlass 硬件合批玻璃卡片（仅挂载可视项与 2 个缓冲项）
+      // 分类筛选胶囊条（全部 / 杀棋 / 捉双 / 牵制 / 弃子 / 残局）
+      Row({ space: 6 }) {
+        ForEach(PUZZLE_CATEGORY_TABS, (tab: PuzzleCategoryTab) => {
+          Text(tab.label)
+            .fontSize(12)
+            .fontWeight(this.selectedPuzzleCategory === tab.id ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(
+              this.selectedPuzzleCategory === tab.id
+                ? this.t().accentTextOnFill
+                : this.t().inkMuted
+            )
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(AtelierMetrics.PILL_RADIUS)
+            .backgroundColor(
+              this.selectedPuzzleCategory === tab.id
+                ? this.t().accent
+                : this.t().segmentTrackBg
+            )
+            .onClick(() => {
+              feedbackService.tap();
+              this.selectedPuzzleCategory = tab.id;
+            })
+        }, (tab: PuzzleCategoryTab) => `${this.themeMode}_cat_${tab.id}_${this.selectedPuzzleCategory === tab.id}`)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.SpaceBetween)
+      .padding({ left: 20, right: 20, bottom: 10 })
+
+      // 虚拟化 List 列表：顶部内嵌「每日一题」英雄卡 + Lichess 在线扩充条 + 60+ 题库卡片
       List({ space: 12 }) {
-        ForEach(CHESS_PUZZLES, (puzzle: ChessPuzzle, idx: number) => {
+        ListItem() {
+          LiquidGlassCard({ themeMode: this.themeMode, cardRadius: 22, padH: 18, padV: 16, fastGlass: true }) {
+            Column({ space: 10 }) {
+              Row() {
+                Text(`✦ 每日一题  ·  ${formatDateDisplay(getTodayDateKey())}`)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
+                  .letterSpacing(1.4)
+
+                Blank()
+
+                Text(this.isTodayDailySolved() ? '✓ 今日已破' : (this.dailyPuzzle.isLichessOnline ? 'Lichess 真题' : '今日精选'))
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.isTodayDailySolved() ? this.t().accentTextOnFill : (this.t().isDark ? this.t().accent : this.t().accentDeep))
+                  .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .backgroundColor(this.isTodayDailySolved() ? this.t().accent : this.t().accentSoftFill)
+              }
+              .width('100%')
+
+              Row({ space: 12 }) {
+                Column({ space: 3 }) {
+                  Text(this.dailyPuzzle.title)
+                    .fontSize(17)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().inkPrimary)
+                  Text(this.dailyPuzzle.themeTag)
+                    .fontSize(12)
+                    .fontColor(this.t().inkMuted)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Text(this.isTodayDailySolved() ? '再战 →' : '挑战 →')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().accentTextOnFill)
+                  .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .backgroundColor(this.t().accent)
+              }
+              .width('100%')
+              .onClick(() => {
+                feedbackService.tap();
+                this.startDailyPuzzle();
+              })
+
+              Divider()
+                .strokeWidth(0.6)
+                .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
+
+              Row({ space: 10 }) {
+                Text(this.lichessSyncNotice.length > 0 ? this.lichessSyncNotice : `已内置 60 道精选 + Lichess 扩展 ${lichessPuzzleService.getExtraPuzzlesCount()} 道`)
+                  .fontSize(11)
+                  .fontColor(this.t().inkMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+
+                Text(this.isSyncingLichess ? '同步中…' : '☁ 同步 Lichess')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .borderRadius(AtelierMetrics.PILL_RADIUS)
+                  .backgroundColor(this.t().accentSoftFill)
+                  .onClick(() => {
+                    feedbackService.tap();
+                    this.syncLichessLibraryOnline();
+                  })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+          }
+        }
+
+        ForEach(this.getFilteredPuzzles(), (puzzle: ChessPuzzle) => {
           ListItem() {
             this.PuzzleListCard(
               puzzle,
-              idx,
               chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
             )
           }
-        }, (puzzle: ChessPuzzle) => `${this.themeMode}_${puzzle.id}_${chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv) ? '1' : '0'}`)
+        }, (puzzle: ChessPuzzle) => `${this.themeMode}_${this.selectedPuzzleCategory}_${puzzle.id}_${chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv) ? '1' : '0'}`)
       }
       .width('100%')
       .layoutWeight(1)
-      .cachedCount(2)
+      .cachedCount(3)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
-      .contentStartOffset(4)
+      .contentStartOffset(2)
       .contentEndOffset(this.getBottomSafeVp() + 28)
       .padding({ left: 20, right: 20 })
     }
@@ -3197,8 +4466,616 @@ struct Index {
     )
   }
 
+  // =========================================================================
+  // 皮肤选择组件（供独立设置页与局内设定弹窗复用）
+  // =========================================================================
+  @Builder
+  BoardSkinSelectorRow() {
+    Row({ space: 6 }) {
+      ForEach(BOARD_SKIN_PRESETS, (skin: BoardSkinPreset) => {
+        Column({ space: 4 }) {
+          Row() {
+            Row()
+              .width(12)
+              .height(12)
+              .backgroundColor(skin.swatchLight)
+            Row()
+              .width(12)
+              .height(12)
+              .backgroundColor(skin.swatchDark)
+          }
+          .borderRadius(4)
+          .clip(true)
+          .border({ width: 0.7, color: this.t().segmentTrackBorder })
+
+          Text(skin.label)
+            .fontSize(10.5)
+            .fontWeight(this.boardSkinId === skin.id ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(
+              this.boardSkinId === skin.id
+                ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                : this.t().inkMuted
+            )
+            .maxLines(1)
+        }
+        .layoutWeight(1)
+        .padding({ top: 7, bottom: 7 })
+        .borderRadius(12)
+        .backgroundColor(this.boardSkinId === skin.id ? this.t().accentSoftFill : this.t().chipIdleBg)
+        .border({
+          width: this.boardSkinId === skin.id ? 1.1 : 0.6,
+          color: this.boardSkinId === skin.id ? this.t().accentSoftBorder : Color.Transparent
+        })
+        .onClick(() => {
+          feedbackService.tap();
+          appSettingsService.setBoardSkinId(skin.id);
+        })
+      }, (skin: BoardSkinPreset) => `${this.themeMode}_bs_${skin.id}_${this.boardSkinId === skin.id}`)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  PieceSkinSelectorRow() {
+    Row({ space: 6 }) {
+      ForEach(PIECE_SKIN_PRESETS, (skin: PieceSkinPreset) => {
+        Column({ space: 2 }) {
+          Text(skin.previewGlyph)
+            .fontSize(16)
+            .fontColor(
+              this.pieceSkinId === skin.id
+                ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                : this.t().inkPrimary
+            )
+          Text(skin.label)
+            .fontSize(10.5)
+            .fontWeight(this.pieceSkinId === skin.id ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(
+              this.pieceSkinId === skin.id
+                ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                : this.t().inkMuted
+            )
+            .maxLines(1)
+        }
+        .layoutWeight(1)
+        .padding({ top: 7, bottom: 7 })
+        .borderRadius(12)
+        .backgroundColor(this.pieceSkinId === skin.id ? this.t().accentSoftFill : this.t().chipIdleBg)
+        .border({
+          width: this.pieceSkinId === skin.id ? 1.1 : 0.6,
+          color: this.pieceSkinId === skin.id ? this.t().accentSoftBorder : Color.Transparent
+        })
+        .onClick(() => {
+          feedbackService.tap();
+          appSettingsService.setPieceSkinId(skin.id);
+        })
+      }, (skin: PieceSkinPreset) => `${this.themeMode}_ps_${skin.id}_${this.pieceSkinId === skin.id}`)
+    }
+    .width('100%')
+  }
+
+  // =========================================================================
+  // 液态玻璃弹层 4：局内休战裁定（提和 / 认输 / 导出分享 PGN）
+  // =========================================================================
+  @Builder
+  MatchActionsGlassOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.t().scrimColor)
+        .onClick(() => {
+          this.showMatchActionsSheet = false;
+        })
+
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 22,
+          padV: 20,
+          isSheet: true
+        }) {
+          Column({ space: 12 }) {
+            Row()
+              .width(38)
+              .height(4)
+              .borderRadius(2)
+              .backgroundColor(this.t().sheetHandleColor)
+
+            Text('MATCH ACTIONS  ·  对局裁定')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().accent)
+              .letterSpacing(2.0)
+
+            Text(
+              this.isMatchEnded()
+                ? '本局已结束，可导出棋谱或进行全盘分析'
+                : (this.gameMode === 'ai'
+                  ? '可向 Stockfish 提议和棋、投子认输或导出 PGN 棋谱'
+                  : `当前由${this.currentTurn === 'w' ? '白方' : '黑方'}行棋，可发起提和或认输`)
+            )
+              .fontSize(12)
+              .fontColor(this.t().inkMuted)
+              .textAlign(TextAlign.Center)
+
+            if (!this.isMatchEnded()) {
+              SpringPillButton({
+                label: this.isEvaluatingDrawOffer ? '◌ 正在评估提和…' : '½  提议和棋（Offer Draw）',
+                styleVariant: 'subtle',
+                btnHeight: 46,
+                fontSizeVp: 14,
+                themeMode: this.themeMode,
+                onAction: () => {
+                  this.handleOfferDraw();
+                }
+              })
+
+              SpringPillButton({
+                label: '🏳  确认投子认输（Resign）',
+                styleVariant: 'glass',
+                btnHeight: 46,
+                fontSizeVp: 14,
+                themeMode: this.themeMode,
+                onAction: () => {
+                  this.handleResign();
+                }
+              })
+            }
+
+            if (this.moveHistory.length > 0) {
+              SpringPillButton({
+                label: '⎘  导出 / 分享 PGN 棋谱',
+                styleVariant: 'glass',
+                btnHeight: 44,
+                fontSizeVp: 13.5,
+                themeMode: this.themeMode,
+                onAction: () => {
+                  this.openPgnExportSheet();
+                }
+              })
+            }
+
+            SpringPillButton({
+              label: '取消',
+              styleVariant: 'glass',
+              btnHeight: 42,
+              fontSizeVp: 13.5,
+              themeMode: this.themeMode,
+              onAction: () => {
+                this.showMatchActionsSheet = false;
+              }
+            })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        }
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 400 })
+      .margin({ bottom: this.getBottomSafeVp() + 14 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // =========================================================================
+  // 液态玻璃弹层 5：双人模式提和确认（面对面模式自动 180° 朝向应答方）
+  // =========================================================================
+  @Builder
+  DrawOfferGlassOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.t().scrimColor)
+        .onClick(() => {
+          this.showDrawOfferDialog = false;
+        })
+
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 24,
+          padV: 24,
+          isSheet: true
+        }) {
+          Column({ space: 14 }) {
+            Text('DRAW OFFER  ·  提议和棋')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().accent)
+              .letterSpacing(2.0)
+
+            Text(`${this.drawOfferFromColor === 'w' ? '白方' : '黑方'}提议握手言和`)
+              .fontSize(20)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+
+            Text(`请${this.drawOfferFromColor === 'w' ? '黑方' : '白方'}确认是否接受本次和棋提议`)
+              .fontSize(12.5)
+              .fontColor(this.t().inkMuted)
+              .textAlign(TextAlign.Center)
+
+            Row({ space: 10 }) {
+              Row() {
+                SpringPillButton({
+                  label: '婉拒继续',
+                  styleVariant: 'glass',
+                  btnHeight: 46,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.showDrawOfferDialog = false;
+                    this.showStripNotice('对方婉拒提和，对局继续', 2400, false);
+                  }
+                })
+              }
+              .layoutWeight(1)
+
+              Row() {
+                SpringPillButton({
+                  label: '接受和棋',
+                  styleVariant: 'primary',
+                  btnHeight: 46,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.acceptLocalDrawOffer();
+                  }
+                })
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        }
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 360 })
+      .rotate({
+        angle: (this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face' && this.drawOfferFromColor === 'w')
+          ? 180
+          : 0
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // =========================================================================
+  // 液态玻璃弹层 6：PGN 标准棋谱预览、复制、保存 .pgn 文件与系统分享
+  // =========================================================================
+  @Builder
+  PgnExportGlassOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.t().scrimColor)
+        .onClick(() => {
+          this.showPgnSheet = false;
+        })
+
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 22,
+          padV: 22,
+          isSheet: true
+        }) {
+          Column({ space: 12 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Text('PGN EXPORT')
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().accent)
+                  .letterSpacing(2.0)
+                Text('导出分享标准棋谱')
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkPrimary)
+              }
+              .alignItems(HorizontalAlign.Start)
+
+              Blank()
+
+              Text('✕')
+                .fontSize(16)
+                .fontColor(this.t().inkMuted)
+                .padding(8)
+                .onClick(() => {
+                  this.showPgnSheet = false;
+                })
+            }
+            .width('100%')
+
+            Scroll() {
+              Text(this.pgnPreviewText)
+                .fontSize(11.5)
+                .fontColor(this.t().inkPrimary)
+                .lineHeight(18)
+                .width('100%')
+                .copyOption(CopyOptions.LocalDevice)
+            }
+            .width('100%')
+            .height(176)
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor(this.t().segmentTrackBg)
+            .scrollBar(BarState.Off)
+
+            if (this.pgnFeedbackText.length > 0) {
+              Text(this.pgnFeedbackText)
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+            }
+
+            Row({ space: 8 }) {
+              Row() {
+                SpringPillButton({
+                  label: '复制 PGN',
+                  styleVariant: 'primary',
+                  btnHeight: 44,
+                  fontSizeVp: 13,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.handleCopyPgn();
+                  }
+                })
+              }
+              .layoutWeight(1)
+
+              Row() {
+                SpringPillButton({
+                  label: '保存 .pgn',
+                  styleVariant: 'subtle',
+                  btnHeight: 44,
+                  fontSizeVp: 13,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.handleSavePgnFile();
+                  }
+                })
+              }
+              .layoutWeight(1)
+
+              Row() {
+                SpringPillButton({
+                  label: '系统分享',
+                  styleVariant: 'glass',
+                  btnHeight: 44,
+                  fontSizeVp: 13,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.handleSharePgn();
+                  }
+                })
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+          }
+          .width('100%')
+        }
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 400 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // =========================================================================
+  // 液态玻璃弹层 7：赛后全盘分析报告（白/黑准确率 + 着法分级统计 + 一键跳转关键失误）
+  // =========================================================================
+  @Builder
+  AnalysisSummaryGlassOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.t().scrimColor)
+        .onClick(() => {
+          this.showAnalysisSummarySheet = false;
+        })
+
+      if (this.analysisReport) {
+        Column() {
+          LiquidGlassCard({
+            themeMode: this.themeMode,
+            cardRadius: AtelierMetrics.SHEET_RADIUS,
+            padH: 22,
+            padV: 22,
+            isSheet: true
+          }) {
+            Column({ space: 12 }) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text('POST-GAME ANALYSIS')
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().accent)
+                    .letterSpacing(2.0)
+                  Text('赛后全盘分析')
+                    .fontSize(19)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.t().inkPrimary)
+                }
+                .alignItems(HorizontalAlign.Start)
+
+                Blank()
+
+                Text('✕')
+                  .fontSize(16)
+                  .fontColor(this.t().inkMuted)
+                  .padding(8)
+                  .onClick(() => {
+                    this.showAnalysisSummarySheet = false;
+                  })
+              }
+              .width('100%')
+
+              // 白方 vs 黑方准确率大字卡片
+              Row({ space: 10 }) {
+                Column({ space: 2 }) {
+                  Text('白方准确率')
+                    .fontSize(11)
+                    .fontColor(this.t().inkMuted)
+                  Text(`${this.analysisReport.whiteStats.accuracy.toFixed(1)}%`)
+                    .fontSize(26)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                  Text(`好棋 ${this.analysisReport.whiteStats.brilliant + this.analysisReport.whiteStats.best} · 失误 ${this.analysisReport.whiteStats.mistake + this.analysisReport.whiteStats.blunder}`)
+                    .fontSize(10.5)
+                    .fontColor(this.t().inkMuted)
+                }
+                .layoutWeight(1)
+                .padding({ top: 10, bottom: 10 })
+                .borderRadius(14)
+                .backgroundColor(this.t().segmentTrackBg)
+
+                Column({ space: 2 }) {
+                  Text('黑方准确率')
+                    .fontSize(11)
+                    .fontColor(this.t().inkMuted)
+                  Text(`${this.analysisReport.blackStats.accuracy.toFixed(1)}%`)
+                    .fontSize(26)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().inkPrimary)
+                  Text(`好棋 ${this.analysisReport.blackStats.brilliant + this.analysisReport.blackStats.best} · 失误 ${this.analysisReport.blackStats.mistake + this.analysisReport.blackStats.blunder}`)
+                    .fontSize(10.5)
+                    .fontColor(this.t().inkMuted)
+                }
+                .layoutWeight(1)
+                .padding({ top: 10, bottom: 10 })
+                .borderRadius(14)
+                .backgroundColor(this.t().segmentTrackBg)
+              }
+              .width('100%')
+
+              // 高精度逐手胜势走势图
+              Canvas(this.sparklineCtx)
+                .width('100%')
+                .height(60)
+                .borderRadius(12)
+                .backgroundColor(this.t().segmentTrackBg)
+                .onReady(() => {
+                  this.drawEvalSparkline();
+                })
+
+              // 逐手标注滚动清单（轻触任一步直达复盘并展示引擎推荐箭头）
+              List({ space: 6 }) {
+                ForEach(this.analysisReport.moves, (item: AnalyzedMoveItem) => {
+                  ListItem() {
+                    Row({ space: 8 }) {
+                      Text(`${item.moveNumber}${item.color === 'w' ? '.' : '...'}`)
+                        .fontSize(11)
+                        .fontColor(this.t().inkSubtle)
+                        .width(34)
+
+                      Text(`${item.san}${item.badge}`)
+                        .fontSize(12.5)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.getAnalysisColorForQuality(item.quality))
+                        .width(62)
+
+                      Text(item.label)
+                        .fontSize(11.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.getAnalysisColorForQuality(item.quality))
+
+                      Blank()
+
+                      if (
+                        item.bestSan.length > 0 &&
+                        item.bestSan !== item.san &&
+                        (item.quality === 'inaccuracy' || item.quality === 'mistake' || item.quality === 'blunder')
+                      ) {
+                        Text(`荐 ${item.bestSan}`)
+                          .fontSize(11)
+                          .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                      } else {
+                        Text(`${item.accuracy.toFixed(0)}%`)
+                          .fontSize(11)
+                          .fontColor(this.t().inkSubtle)
+                      }
+                    }
+                    .width('100%')
+                    .height(34)
+                    .padding({ left: 10, right: 10 })
+                    .borderRadius(10)
+                    .backgroundColor(this.t().chipIdleBg)
+                    .onClick(() => {
+                      feedbackService.tap();
+                      // 跳至失误前一步以直接看到棋盘上的推荐箭头，好棋则跳至落子后盘面
+                      const jumpPly = (item.quality === 'inaccuracy' || item.quality === 'mistake' || item.quality === 'blunder')
+                        ? Math.max(0, item.ply - 1)
+                        : item.ply;
+                      this.enterReplayAt(jumpPly);
+                    })
+                  }
+                }, (item: AnalyzedMoveItem) => `an_${item.ply}_${item.uci}`)
+              }
+              .width('100%')
+              .height(170)
+              .scrollBar(BarState.Off)
+
+              Row({ space: 10 }) {
+                Row() {
+                  SpringPillButton({
+                    label: '进入逐手复盘',
+                    styleVariant: 'primary',
+                    btnHeight: 44,
+                    fontSizeVp: 13.5,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.enterReplayAt(this.turningPointPly > 0 ? Math.max(0, this.turningPointPly - 1) : 0);
+                    }
+                  })
+                }
+                .layoutWeight(1)
+
+                Row() {
+                  SpringPillButton({
+                    label: '⎘ 导出 PGN',
+                    styleVariant: 'subtle',
+                    btnHeight: 44,
+                    fontSizeVp: 13.5,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.showAnalysisSummarySheet = false;
+                      this.openPgnExportSheet();
+                    }
+                  })
+                }
+                .layoutWeight(1)
+              }
+              .width('100%')
+            }
+            .width('100%')
+          }
+        }
+        .width('90%')
+        .constraintSize({ maxWidth: 410 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   /**
-   * 系统返回手势：优先关闭残局页/设置页/复盘/弹层，其次从对弈返回首页
+   * 系统返回手势：优先关闭残局页/设置页/分析/PGN/提和/复盘/弹层，其次从对弈返回首页
    */
   onBackPress(): boolean {
     if (this.showPuzzleBrowser) {
@@ -3211,6 +5088,22 @@ struct Index {
     }
     if (this.pendingPromotionMoves.length > 0) {
       this.pendingPromotionMoves = [];
+      return true;
+    }
+    if (this.showDrawOfferDialog) {
+      this.showDrawOfferDialog = false;
+      return true;
+    }
+    if (this.showMatchActionsSheet) {
+      this.showMatchActionsSheet = false;
+      return true;
+    }
+    if (this.showPgnSheet) {
+      this.showPgnSheet = false;
+      return true;
+    }
+    if (this.showAnalysisSummarySheet) {
+      this.showAnalysisSummarySheet = false;
       return true;
     }
     if (this.showSettingsSheet) {

@@ -16,6 +16,7 @@ export const KEY_LOSSES = 'statsLosses';
 export const KEY_WIN_STREAK = 'statsWinStreak';
 export const KEY_BEST_STREAK = 'statsBestStreak';
 export const KEY_SOLVED_PUZZLES = 'statsSolvedPuzzlesCsv';
+export const KEY_DAILY_SOLVED_DATE = 'statsDailySolvedDate';
 
 class ChessStatsService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -33,9 +34,24 @@ class ChessStatsService {
     AppStorage.setOrCreate<number>(KEY_WIN_STREAK, 0);
     AppStorage.setOrCreate<number>(KEY_BEST_STREAK, 0);
     AppStorage.setOrCreate<string>(KEY_SOLVED_PUZZLES, '');
+    AppStorage.setOrCreate<string>(KEY_DAILY_SOLVED_DATE, '');
 
-    preferences.getPreferences(context, STORE_NAME).then((store: preferences.Preferences) => {
+    try {
+      const store = preferences.getPreferencesSync(context, { name: STORE_NAME });
       this.prefStore = store;
+      this.hydrateFromStore(store);
+    } catch (_syncErr) {
+      preferences.getPreferences(context, STORE_NAME).then((store: preferences.Preferences) => {
+        this.prefStore = store;
+        this.hydrateFromStore(store);
+      }).catch((err: Error) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'load stats failed: %{public}s', err.message);
+      });
+    }
+  }
+
+  private hydrateFromStore(store: preferences.Preferences): void {
+    try {
       AppStorage.setOrCreate<number>(KEY_TOTAL_GAMES, store.getSync(KEY_TOTAL_GAMES, 0) as number);
       AppStorage.setOrCreate<number>(KEY_WINS, store.getSync(KEY_WINS, 0) as number);
       AppStorage.setOrCreate<number>(KEY_DRAWS, store.getSync(KEY_DRAWS, 0) as number);
@@ -43,9 +59,10 @@ class ChessStatsService {
       AppStorage.setOrCreate<number>(KEY_WIN_STREAK, store.getSync(KEY_WIN_STREAK, 0) as number);
       AppStorage.setOrCreate<number>(KEY_BEST_STREAK, store.getSync(KEY_BEST_STREAK, 0) as number);
       AppStorage.setOrCreate<string>(KEY_SOLVED_PUZZLES, store.getSync(KEY_SOLVED_PUZZLES, '') as string);
-    }).catch((err: Error) => {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'load stats failed: %{public}s', err.message);
-    });
+      AppStorage.setOrCreate<string>(KEY_DAILY_SOLVED_DATE, store.getSync(KEY_DAILY_SOLVED_DATE, '') as string);
+    } catch (_err) {
+      // 保留默认值
+    }
   }
 
   recordGameResult(outcome: 'win' | 'draw' | 'loss'): void {
@@ -120,6 +137,23 @@ class ChessStatsService {
       return 0;
     }
     return raw.split(',').filter((s: string) => s.length > 0).length;
+  }
+
+  markDailyPuzzleSolved(dateKey: string): void {
+    AppStorage.setOrCreate<string>(KEY_DAILY_SOLVED_DATE, dateKey);
+    if (this.prefStore) {
+      try {
+        this.prefStore.putSync(KEY_DAILY_SOLVED_DATE, dateKey);
+        this.prefStore.flush().catch(() => {});
+      } catch (_err) {
+        // 忽略落盘异常
+      }
+    }
+  }
+
+  isDailyPuzzleSolved(dateKey: string, storedDate?: string): boolean {
+    const current = storedDate !== undefined ? storedDate : (AppStorage.get<string>(KEY_DAILY_SOLVED_DATE) ?? '');
+    return current === dateKey;
   }
 
   private flushBatch(entries: [string, number][]): void {

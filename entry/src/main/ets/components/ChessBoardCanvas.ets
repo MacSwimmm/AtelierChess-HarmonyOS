@@ -26,7 +26,12 @@ import {
 import {
   AtelierMetrics,
   AtelierThemeColors,
+  BoardSkinId,
+  BoardSkinPalette,
   getAtelierTheme,
+  PieceSkinId,
+  resolveBoardSkinColors,
+  resolvePieceSkinPalette,
   ThemeMode
 } from '../model/AtelierTheme';
 
@@ -43,6 +48,8 @@ export struct ChessBoardCanvas {
   @Prop @Watch('onPropsChanged') checkedKingSquare: SquareCoord | undefined = undefined;
   @Prop @Watch('onPropsChanged') boardMatrix: (Piece | undefined)[][] = [];
   @Prop @Watch('onPropsChanged') themeMode: ThemeMode = 'light';
+  @Prop @Watch('onPropsChanged') boardSkinId: BoardSkinId = 'atelier';
+  @Prop @Watch('onPropsChanged') pieceSkinId: PieceSkinId = 'atelier';
   @Prop @Watch('onPropsChanged') moveAnimSeq: number = 0;
   @Prop @Watch('onPropsChanged') boardVersion: number = 0;
   @Prop @Watch('onPropsChanged') tacticalSightEnabled: boolean = false;
@@ -52,6 +59,10 @@ export struct ChessBoardCanvas {
 
   private t(): AtelierThemeColors {
     return getAtelierTheme(this.themeMode);
+  }
+
+  private boardColors(): BoardSkinPalette {
+    return resolveBoardSkinColors(this.boardSkinId, this.t());
   }
 
   // 底层静态棋盘 Canvas
@@ -540,7 +551,7 @@ export struct ChessBoardCanvas {
     .height(this.boardSize)
     .borderRadius(AtelierMetrics.BOARD_RADIUS)
     .clip(true)
-    .backgroundColor(this.t().boardFrameBg)
+    .backgroundColor(this.boardColors().boardFrameBg)
     .border({
       width: { top: 1.4, bottom: 1.0, left: 1.0, right: 1.0 },
       color: {
@@ -568,15 +579,29 @@ export struct ChessBoardCanvas {
     ctx.clearRect(0, 0, size, size);
 
     const theme = this.t();
-    // 1. 64 棋格底色
+    const skin = this.boardColors();
+    // 1. 64 棋格底色（支持多套材质皮肤与细腻木纹/石纹肌理）
     for (let vr = 0; vr < 8; vr++) {
       for (let vc = 0; vc < 8; vc++) {
         const br = this.boardFlipped ? 7 - vr : vr;
         const bc = this.boardFlipped ? 7 - vc : vc;
         const isLight = (br + bc) % 2 === 0;
-        ctx.fillStyle = isLight ? theme.boardLight : theme.boardDark;
+        ctx.fillStyle = isLight ? skin.boardLight : skin.boardDark;
         ctx.fillRect(vc * cell, vr * cell, cell + 0.5, cell + 0.5);
       }
+    }
+    if (skin.grainTint.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = skin.grainTint;
+      ctx.lineWidth = 1.0;
+      const step = Math.max(6, cell * 0.24);
+      for (let y = step * 0.5; y < size; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(size * 0.33, y + 1.8, size * 0.66, y - 1.8, size, y);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 1.5 专业模式·态势透视镜：64 格轻柔火力热力场（仅在专业模式开启透视时绘制）
@@ -700,7 +725,7 @@ export struct ChessBoardCanvas {
 
   private drawCoordinates(cell: number): void {
     const ctx = this.baseCtx;
-    const theme = this.t();
+    const skin = this.boardColors();
     const fontSize = Math.max(8, Math.round(cell * 0.20));
     ctx.font = `500 ${fontSize}vp sans-serif`;
 
@@ -708,7 +733,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 7 - vr : vr;
       const bc = this.boardFlipped ? 7 : 0;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? theme.coordOnLight : theme.coordOnDark;
+      ctx.fillStyle = isLight ? skin.coordOnLight : skin.coordOnDark;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(RANKS[br], 3.5, vr * cell + 3);
@@ -718,7 +743,7 @@ export struct ChessBoardCanvas {
       const br = this.boardFlipped ? 0 : 7;
       const bc = this.boardFlipped ? 7 - vc : vc;
       const isLight = (br + bc) % 2 === 0;
-      ctx.fillStyle = isLight ? theme.coordOnLight : theme.coordOnDark;
+      ctx.fillStyle = isLight ? skin.coordOnLight : skin.coordOnDark;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
       ctx.fillText(FILES[bc], (vc + 1) * cell - 3.5, 8 * cell - 2.5);
@@ -953,6 +978,7 @@ export struct ChessBoardCanvas {
     shadowAlpha: number
   ): void {
     const theme = this.t();
+    const palette = resolvePieceSkinPalette(this.pieceSkinId, theme);
     const scale = (cell / 100.0) * pieceScale;
 
     // 1. 柔和主题投影
@@ -975,25 +1001,34 @@ export struct ChessBoardCanvas {
     }
     ctx.scale(scale, scale);
 
-    const fill = color === 'w' ? theme.pieceWhiteFill : theme.pieceBlackFill;
-    const stroke = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackRim;
-    const accent = color === 'w' ? theme.pieceWhiteAccent : theme.pieceBlackAccent;
+    const fill = color === 'w' ? palette.whiteFill : palette.blackFill;
+    const stroke = color === 'w' ? palette.whiteStroke : palette.blackRim;
+    const accent = color === 'w' ? palette.whiteAccent : palette.blackAccent;
+    const crown = color === 'w' ? palette.whiteCrown : palette.blackCrown;
 
     this.tracePiecePath(ctx, kind);
     ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = color === 'w' ? 3.4 : 3.2;
+    ctx.lineWidth = this.pieceSkinId === 'imperial' ? 3.8 : (color === 'w' ? 3.4 : 3.2);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = stroke;
     ctx.stroke();
 
-    // 3. 雕塑内线
-    this.drawPieceInteriorDetail(ctx, kind, color, accent);
+    // 3. 雕塑内线 / 皮肤特征细节
+    this.drawPieceInteriorDetail(ctx, kind, color, accent, stroke, crown);
     ctx.restore();
   }
 
   private tracePiecePath(ctx: CanvasRenderingContext2D, kind: PieceKind): void {
+    if (this.pieceSkinId === 'minimal') {
+      this.traceBauhausPath(ctx, kind);
+      return;
+    }
+    if (this.pieceSkinId === 'staunton') {
+      this.traceStauntonPath(ctx, kind);
+      return;
+    }
     ctx.beginPath();
     if (kind === 'p') {
       ctx.arc(0, -21, 13.5, 0, Math.PI * 2);
@@ -1092,13 +1127,185 @@ export struct ChessBoardCanvas {
     }
   }
 
+  private traceStauntonPath(ctx: CanvasRenderingContext2D, kind: PieceKind): void {
+    ctx.beginPath();
+    if (kind === 'p') {
+      ctx.arc(0, -23, 12.5, 0, Math.PI * 2);
+      ctx.moveTo(-16, -8);
+      ctx.quadraticCurveTo(0, -13, 16, -8);
+      ctx.lineTo(12, -1);
+      ctx.quadraticCurveTo(14, 15, 22, 26);
+      ctx.lineTo(27, 30);
+      ctx.lineTo(27, 37);
+      ctx.lineTo(-27, 37);
+      ctx.lineTo(-27, 30);
+      ctx.lineTo(-22, 26);
+      ctx.quadraticCurveTo(-14, 15, -12, -1);
+      ctx.closePath();
+    } else if (kind === 'r') {
+      ctx.moveTo(-25, -34);
+      ctx.lineTo(-14, -34);
+      ctx.lineTo(-14, -24);
+      ctx.lineTo(-6, -24);
+      ctx.lineTo(-6, -34);
+      ctx.lineTo(6, -34);
+      ctx.lineTo(6, -24);
+      ctx.lineTo(14, -24);
+      ctx.lineTo(14, -34);
+      ctx.lineTo(25, -34);
+      ctx.lineTo(25, -16);
+      ctx.lineTo(16, -9);
+      ctx.lineTo(18, 22);
+      ctx.lineTo(28, 29);
+      ctx.lineTo(28, 37);
+      ctx.lineTo(-28, 37);
+      ctx.lineTo(-28, 29);
+      ctx.lineTo(-18, 22);
+      ctx.lineTo(-16, -9);
+      ctx.lineTo(-25, -16);
+      ctx.closePath();
+    } else if (kind === 'n') {
+      ctx.moveTo(-27, 37);
+      ctx.lineTo(27, 37);
+      ctx.lineTo(27, 29);
+      ctx.lineTo(20, 22);
+      ctx.bezierCurveTo(28, 2, 24, -20, 10, -32);
+      ctx.lineTo(3, -38);
+      ctx.lineTo(-2, -29);
+      ctx.lineTo(-11, -36);
+      ctx.lineTo(-14, -22);
+      ctx.bezierCurveTo(-24, -14, -31, -2, -26, 7);
+      ctx.lineTo(-18, 9);
+      ctx.lineTo(-8, 2);
+      ctx.quadraticCurveTo(-4, 14, -20, 23);
+      ctx.lineTo(-27, 29);
+      ctx.closePath();
+    } else if (kind === 'b') {
+      ctx.arc(0, -36, 5.2, 0, Math.PI * 2);
+      ctx.moveTo(0, -30);
+      ctx.bezierCurveTo(21, -20, 23, 2, 13, 15);
+      ctx.lineTo(20, 24);
+      ctx.lineTo(28, 29);
+      ctx.lineTo(28, 37);
+      ctx.lineTo(-28, 37);
+      ctx.lineTo(-28, 29);
+      ctx.lineTo(-20, 24);
+      ctx.lineTo(-13, 15);
+      ctx.bezierCurveTo(-23, 2, -21, -20, 0, -30);
+      ctx.closePath();
+    } else if (kind === 'q') {
+      ctx.moveTo(-29, 37);
+      ctx.lineTo(29, 37);
+      ctx.lineTo(29, 29);
+      ctx.lineTo(21, 22);
+      ctx.lineTo(32, -16);
+      ctx.lineTo(15, -3);
+      ctx.lineTo(14, -27);
+      ctx.lineTo(4, -7);
+      ctx.lineTo(0, -33);
+      ctx.lineTo(-4, -7);
+      ctx.lineTo(-14, -27);
+      ctx.lineTo(-15, -3);
+      ctx.lineTo(-32, -16);
+      ctx.lineTo(-21, 22);
+      ctx.lineTo(-29, 29);
+      ctx.closePath();
+    } else if (kind === 'k') {
+      ctx.rect(-3.5, -43, 7, 17);
+      ctx.rect(-10.5, -37, 21, 6.2);
+      ctx.moveTo(-28, 37);
+      ctx.lineTo(28, 37);
+      ctx.lineTo(28, 29);
+      ctx.lineTo(21, 22);
+      ctx.bezierCurveTo(33, 4, 30, -18, 13, -20);
+      ctx.quadraticCurveTo(4, -20, 0, -10);
+      ctx.quadraticCurveTo(-4, -20, -13, -20);
+      ctx.bezierCurveTo(-30, -18, -33, 4, -21, 22);
+      ctx.lineTo(-28, 29);
+      ctx.closePath();
+    }
+  }
+
+  private traceBauhausPath(ctx: CanvasRenderingContext2D, kind: PieceKind): void {
+    ctx.beginPath();
+    if (kind === 'p') {
+      ctx.arc(0, -16, 13, 0, Math.PI * 2);
+      ctx.rect(-18, 4, 36, 28);
+    } else if (kind === 'r') {
+      ctx.rect(-26, -30, 52, 64);
+    } else if (kind === 'n') {
+      ctx.moveTo(-24, 34);
+      ctx.lineTo(24, 34);
+      ctx.lineTo(24, -30);
+      ctx.lineTo(-4, -30);
+      ctx.lineTo(-4, -8);
+      ctx.lineTo(-24, -8);
+      ctx.closePath();
+    } else if (kind === 'b') {
+      ctx.moveTo(0, -34);
+      ctx.lineTo(28, 34);
+      ctx.lineTo(-28, 34);
+      ctx.closePath();
+    } else if (kind === 'q') {
+      ctx.arc(0, -18, 16, 0, Math.PI * 2);
+      ctx.moveTo(-26, 2);
+      ctx.lineTo(26, 2);
+      ctx.lineTo(22, 34);
+      ctx.lineTo(-22, 34);
+      ctx.closePath();
+    } else if (kind === 'k') {
+      ctx.rect(-24, -22, 48, 56);
+      ctx.rect(-5, -40, 10, 22);
+      ctx.rect(-13, -34, 26, 8);
+    }
+  }
+
   private drawPieceInteriorDetail(
     ctx: CanvasRenderingContext2D,
     kind: PieceKind,
     color: PieceColor,
-    accent: string
+    accent: string,
+    stroke: string,
+    crown: string
   ): void {
-    const theme = this.t();
+    if (this.pieceSkinId === 'minimal') {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3.0;
+      if (kind === 'r') {
+        ctx.beginPath();
+        ctx.moveTo(-14, -14);
+        ctx.lineTo(14, -14);
+        ctx.moveTo(-14, 14);
+        ctx.lineTo(14, 14);
+        ctx.stroke();
+      } else if (kind === 'b') {
+        ctx.beginPath();
+        ctx.moveTo(-11, 14);
+        ctx.lineTo(11, -8);
+        ctx.moveTo(-11, -8);
+        ctx.lineTo(11, 14);
+        ctx.stroke();
+      } else if (kind === 'q') {
+        ctx.beginPath();
+        ctx.arc(0, -18, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = crown;
+        ctx.fill();
+      } else if (kind === 'k') {
+        ctx.beginPath();
+        ctx.moveTo(-14, 6);
+        ctx.lineTo(14, 6);
+        ctx.moveTo(0, -8);
+        ctx.lineTo(0, 20);
+        ctx.stroke();
+      } else if (kind === 'n') {
+        ctx.beginPath();
+        ctx.arc(8, -14, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = crown;
+        ctx.fill();
+      }
+      return;
+    }
+
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -1112,7 +1319,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(15, -9);
       ctx.stroke();
     } else if (kind === 'b') {
-      ctx.strokeStyle = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackCrown;
+      ctx.strokeStyle = color === 'w' ? stroke : crown;
       ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(-5, -14);
@@ -1125,7 +1332,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(11, 14);
       ctx.stroke();
     } else if (kind === 'n') {
-      ctx.fillStyle = color === 'w' ? theme.pieceWhiteStroke : theme.pieceBlackCrown;
+      ctx.fillStyle = color === 'w' ? stroke : crown;
       ctx.beginPath();
       ctx.arc(-9, -11, 2.8, 0, Math.PI * 2);
       ctx.fill();
@@ -1136,7 +1343,7 @@ export struct ChessBoardCanvas {
       ctx.quadraticCurveTo(15, -4, 9, 15);
       ctx.stroke();
     } else if (kind === 'q') {
-      ctx.fillStyle = color === 'w' ? theme.pieceWhiteCrown : theme.pieceBlackCrown;
+      ctx.fillStyle = crown;
       const crownTips: number[][] = [[-31, -21], [-13, -30], [0, -35], [13, -30], [31, -21]];
       for (const pt of crownTips) {
         ctx.beginPath();
@@ -1150,7 +1357,7 @@ export struct ChessBoardCanvas {
       ctx.lineTo(16, 17);
       ctx.stroke();
     } else if (kind === 'k') {
-      ctx.strokeStyle = color === 'w' ? accent : theme.pieceBlackCrown;
+      ctx.strokeStyle = color === 'w' ? accent : crown;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(0, -8);

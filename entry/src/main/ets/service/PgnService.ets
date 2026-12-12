@@ -1,0 +1,171 @@
+/**
+ * 国际象棋标准 PGN（Portable Game Notation）棋谱生成、剪贴板复制、文件保存与系统分享服务
+ */
+import { common } from '@kit.AbilityKit';
+import { uniformTypeDescriptor } from '@kit.ArkData';
+import { pasteboard } from '@kit.BasicServicesKit';
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import { systemShare } from '@kit.ShareKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { MoveRecord } from '../engine/ChessTypes';
+
+const LOG_DOMAIN = 0x3205;
+const LOG_TAG = 'AtelierPgn';
+
+export const STANDARD_INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+export interface PgnExportMeta {
+  event: string;
+  whiteName: string;
+  blackName: string;
+  result: string; // '1-0' | '0-1' | '1/2-1/2' | '*'
+  timeControl: string;
+  eco?: string;
+  openingName?: string;
+  initialFen?: string;
+  termination?: string;
+  dateStr?: string;
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+export function formatPgnDate(nowMs?: number): string {
+  const d = nowMs !== undefined ? new Date(nowMs) : new Date();
+  return `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+}
+
+/**
+ * 生成符合 FIDE / Lichess 标准的 PGN 字符串（纯函数，可直接单元测试）
+ */
+export function buildPgnString(history: MoveRecord[], meta: PgnExportMeta): string {
+  const dateText = meta.dateStr ?? formatPgnDate();
+  const headers: string[] = [
+    `[Event "${meta.event}"]`,
+    '[Site "Atelier Chess · HarmonyOS"]',
+    `[Date "${dateText}"]`,
+    '[Round "-"]',
+    `[White "${meta.whiteName}"]`,
+    `[Black "${meta.blackName}"]`,
+    `[Result "${meta.result}"]`
+  ];
+
+  if (meta.timeControl.length > 0) {
+    headers.push(`[TimeControl "${meta.timeControl}"]`);
+  }
+  if (meta.eco && meta.eco.length > 0) {
+    headers.push(`[ECO "${meta.eco}"]`);
+  }
+  if (meta.openingName && meta.openingName.length > 0) {
+    headers.push(`[Opening "${meta.openingName}"]`);
+  }
+  if (meta.termination && meta.termination.length > 0) {
+    headers.push(`[Termination "${meta.termination}"]`);
+  }
+  if (meta.initialFen && meta.initialFen.trim() !== STANDARD_INITIAL_FEN) {
+    headers.push('[SetUp "1"]');
+    headers.push(`[FEN "${meta.initialFen.trim()}"]`);
+  }
+
+  const tokens: string[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const rec = history[i];
+    if (rec.color === 'w') {
+      tokens.push(`${rec.moveNumber}.`);
+      tokens.push(rec.san);
+    } else {
+      if (i === 0) {
+        tokens.push(`${rec.moveNumber}...`);
+      }
+      tokens.push(rec.san);
+    }
+  }
+  tokens.push(meta.result);
+
+  // 按 78 字符优雅换行，符合 PGN 标准阅读体验
+  const lines: string[] = [];
+  let currentLine = '';
+  for (const tok of tokens) {
+    if (currentLine.length === 0) {
+      currentLine = tok;
+    } else if (currentLine.length + 1 + tok.length <= 78) {
+      currentLine = `${currentLine} ${tok}`;
+    } else {
+      lines.push(currentLine);
+      currentLine = tok;
+    }
+  }
+  if (currentLine.length > 0) {
+    lines.push(currentLine);
+  }
+
+  return `${headers.join('\n')}\n\n${lines.join('\n')}`;
+}
+
+/**
+ * 复制 PGN 棋谱文本到系统剪贴板
+ */
+export async function copyPgnToClipboard(pgnText: string): Promise<boolean> {
+  try {
+    const pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, pgnText);
+    const sysBoard = pasteboard.getSystemPasteboard();
+    await sysBoard.setData(pasteData);
+    return true;
+  } catch (err) {
+    hilog.warn(LOG_DOMAIN, LOG_TAG, 'copy pgn failed: %{public}s', JSON.stringify(err));
+    return false;
+  }
+}
+
+/**
+ * 通过系统文档选择器将棋谱导出为 .pgn 文件
+ */
+export async function savePgnToFile(context: common.UIAbilityContext, pgnText: string): Promise<boolean> {
+  try {
+    const docPicker = new picker.DocumentViewPicker(context);
+    const saveOpts = new picker.DocumentSaveOptions();
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+    saveOpts.newFileNames = [`AtelierChess_${stamp}.pgn`];
+    saveOpts.fileSuffixChoices = ['.pgn'];
+
+    const uris = await docPicker.save(saveOpts);
+    if (!uris || uris.length === 0) {
+      return false;
+    }
+    const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    try {
+      fs.writeSync(file.fd, pgnText);
+    } finally {
+      fs.closeSync(file.fd);
+    }
+    return true;
+  } catch (err) {
+    hilog.warn(LOG_DOMAIN, LOG_TAG, 'save pgn file failed: %{public}s', JSON.stringify(err));
+    return false;
+  }
+}
+
+/**
+ * 调用鸿蒙原生 ShareKit 分享 PGN 棋谱（不可用时自动降级为复制剪贴板）
+ */
+export async function sharePgnText(context: common.UIAbilityContext, pgnText: string, title: string): Promise<string> {
+  try {
+    const sharedData = new systemShare.SharedData({
+      utd: uniformTypeDescriptor.UniformDataType.PLAIN_TEXT,
+      content: pgnText,
+      title: title
+    });
+    const controller = new systemShare.ShareController(sharedData);
+    await controller.show(context, {
+      previewMode: systemShare.SharePreviewMode.DEFAULT,
+      selectionMode: systemShare.SelectionMode.SINGLE
+    });
+    return 'shared';
+  } catch (err) {
+    hilog.warn(LOG_DOMAIN, LOG_TAG, 'systemShare failed, fallback to clipboard: %{public}s', JSON.stringify(err));
+    const copied = await copyPgnToClipboard(pgnText);
+    return copied ? 'copied' : 'failed';
+  }
+}

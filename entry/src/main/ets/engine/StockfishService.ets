@@ -100,6 +100,31 @@ class StockfishServiceImpl {
     }
   }
 
+  /**
+   * 轻量高速局面评估（用于赛后全盘逐手分析与 AI 提和评估）
+   */
+  public async evaluatePositionQuick(
+    fen: string,
+    depth: number = 9,
+    moveTimeMs: number = 55
+  ): Promise<EngineAnalysisResult> {
+    this.ensureInitialized();
+    try {
+      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 20, moveTimeMs, depth);
+      return this.formatResult(raw);
+    } catch (_err) {
+      return {
+        bestMoveUci: '',
+        evalLabel: '0.0',
+        evalWhiteCp: 0,
+        evalWhiteAdvantageRatio: 0.5,
+        depth: 0,
+        ok: false,
+        error: '分析评估失败'
+      };
+    }
+  }
+
   private formatResult(raw: StockfishMoveResult): EngineAnalysisResult {
     if (!raw.ok) {
       return {

@@ -154,8 +154,80 @@ export class ChessEngine {
     return copy;
   }
 
+  public getInitialFen(): string {
+    return this.initialFen;
+  }
+
   public getHistory(): MoveRecord[] {
     return this.history.slice();
+  }
+
+  public getUciHistory(): string[] {
+    return this.history.map((rec: MoveRecord) => rec.uci);
+  }
+
+  /**
+   * 从初始 FEN 与完整 UCI 历史序列无损恢复棋局（包含悔棋栈、王车易位权限与三次重复状态）
+   */
+  public replayFromUci(initialFen: string, uciList: string[]): boolean {
+    this.loadFen(initialFen);
+    for (const uci of uciList) {
+      const legal = this.findLegalMoveByUci(uci);
+      if (!legal) {
+        return false;
+      }
+      this.makeMove(legal);
+    }
+    return true;
+  }
+
+  /**
+   * 按标准 SAN 记谱查找当前局面的唯一合法着法（供 Lichess PGN 解析使用）
+   */
+  public findLegalMoveBySan(rawSan: string): ChessMove | undefined {
+    const clean = rawSan.trim().replace(/[+#!?]+$/g, '').replace(/0-0-0/g, 'O-O-O').replace(/0-0/g, 'O-O');
+    if (clean.length === 0) {
+      return undefined;
+    }
+    const allLegal = this.getAllLegalMoves();
+    for (const m of allLegal) {
+      const prefix = this.buildSanPrefix(m, allLegal);
+      if (prefix === clean) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * 引擎连续失败时的本地战术启发式兜底选步（优先吃高价值子力与中心控制，保证 AI 绝不卡死）
+   */
+  public pickHeuristicFallbackMove(): ChessMove | undefined {
+    const allLegal = this.getAllLegalMoves();
+    if (allLegal.length === 0) {
+      return undefined;
+    }
+    let bestMove: ChessMove = allLegal[0];
+    let bestScore = -100000;
+    for (const m of allLegal) {
+      let score = 0;
+      if (m.captured) {
+        score += pieceMaterialValue(m.captured.kind) * 100 - pieceMaterialValue(m.piece.kind) * 10;
+      }
+      if (m.promotion) {
+        score += pieceMaterialValue(m.promotion) * 90;
+      }
+      if (m.isCastleKingside || m.isCastleQueenside) {
+        score += 40;
+      }
+      const centerDist = Math.abs(m.toRow - 3.5) + Math.abs(m.toCol - 3.5);
+      score += Math.round((7 - centerDist) * 4);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMove = m;
+      }
+    }
+    return bestMove;
   }
 
   public getLastMove(): ChessMove | undefined {

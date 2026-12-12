@@ -2,11 +2,14 @@
  * Atelier Chess 应用主 Ability
  * 支持「素影浅色 / 影金暗色」双主题实时联动系统状态栏文字颜色与全屏安全区。
  */
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { feedbackService } from '../service/FeedbackService';
 import { chessStatsService } from '../service/ChessStatsService';
+import { appSettingsService } from '../service/AppSettingsService';
+import { gameSessionService } from '../service/GameSessionService';
+import { lichessPuzzleService } from '../service/LichessPuzzleService';
 
 const DOMAIN = 0x3200;
 
@@ -14,15 +17,17 @@ export default class EntryAbility extends UIAbility {
   private mainWindowRef: window.Window | undefined = undefined;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-    } catch (err) {
-      hilog.error(DOMAIN, 'AtelierChess', 'setColorMode failed: %{public}s', JSON.stringify(err));
-    }
-    // 初始化触感马达、落子音效与战绩残局进度持久化
+    // 优先同步加载用户主题（默认跟随系统）、难度、皮肤、棋局存档与战绩进度
+    appSettingsService.init(this.context);
+    gameSessionService.init(this.context);
+    lichessPuzzleService.init(this.context);
     feedbackService.init(this.context);
     chessStatsService.init(this.context);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onCreate');
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    appSettingsService.onSystemColorModeChanged(newConfig.colorMode);
   }
 
   onDestroy(): void {
@@ -36,8 +41,9 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          // 初始进入素影日光首页（石灰华建筑摄影背景），状态栏使用深玄武岩松柏文字
-          this.applyStatusBarContentColor('#1D221F');
+          // 依据当前生效主题（含跟随系统深浅色）设置状态栏文字颜色
+          const initialTheme = appSettingsService.getEffectiveThemeMode();
+          this.applyStatusBarContentColor(initialTheme === 'dark' ? '#F3EFE8' : '#1D221F');
 
           // 将状态栏颜色切换能力挂载至 AppStorage，供页面切换深浅主题/页面时实时联动
           AppStorage.setOrCreate<(contentColor: string) => void>('updateStatusBarColor', (color: string) => {
@@ -97,6 +103,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    // 进入后台前立即落盘当前进行中的对局与棋钟，防止系统回收进程导致棋局丢失
+    const flushSession = AppStorage.get<() => void>('flushActiveGameSession');
+    if (flushSession) {
+      try {
+        flushSession();
+      } catch (_err) {
+        // 忽略后台存档异常
+      }
+    }
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onBackground');
   }
 }

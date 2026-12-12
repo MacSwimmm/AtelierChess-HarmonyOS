@@ -56,16 +56,16 @@ export struct CinematicBackdrop {
   @State private seaAuraPulse: boolean = false;
 
   // 双棋子入场 & 海流拨动弹性反应状态（外层弹簧容器）
-  @State private queenLaunchX: number = -68;
-  @State private queenLaunchY: number = 96;
-  @State private queenLaunchRot: number = -22;
-  @State private queenLaunchScale: number = 0.66;
+  @State private queenLaunchX: number = -54;
+  @State private queenLaunchY: number = 92;
+  @State private queenLaunchRot: number = -14;
+  @State private queenLaunchScale: number = 0.70;
   @State private queenOpacity: number = 0.0;
 
-  @State private knightLaunchX: number = 74;
-  @State private knightLaunchY: number = 112;
-  @State private knightLaunchRot: number = 24;
-  @State private knightLaunchScale: number = 0.62;
+  @State private knightLaunchX: number = 58;
+  @State private knightLaunchY: number = 108;
+  @State private knightLaunchRot: number = 16;
+  @State private knightLaunchScale: number = 0.66;
   @State private knightOpacity: number = 0.0;
 
   // 入场/交互交汇水波金环
@@ -152,16 +152,16 @@ export struct CinematicBackdrop {
   private playPiecesEntrance(fromDeep: boolean): void {
     const uiCtx = this.getUIContext();
     if (fromDeep) {
-      this.queenLaunchX = -68;
-      this.queenLaunchY = 96;
-      this.queenLaunchRot = -22;
-      this.queenLaunchScale = 0.66;
+      this.queenLaunchX = -54;
+      this.queenLaunchY = 92;
+      this.queenLaunchRot = -14;
+      this.queenLaunchScale = 0.70;
       this.queenOpacity = 0.0;
 
-      this.knightLaunchX = 74;
-      this.knightLaunchY = 112;
-      this.knightLaunchRot = 24;
-      this.knightLaunchScale = 0.62;
+      this.knightLaunchX = 58;
+      this.knightLaunchY = 108;
+      this.knightLaunchRot = 16;
+      this.knightLaunchScale = 0.66;
       this.knightOpacity = 0.0;
     }
 
@@ -454,31 +454,31 @@ export struct CinematicBackdrop {
   @Builder
   private FloatingCrossedPiecesStage() {
     Stack({ alignContent: Alignment.Center }) {
-      // 海底折射呼吸光晕（托起交错双子）
+      // 海底折射呼吸光晕（托起交错双子，克制柔和）
       Row()
-        .width(270)
-        .height(270)
+        .width(290)
+        .height(290)
         .borderRadius(999)
         .radialGradient({
           center: ['50%', '50%'],
           radius: '50%',
           colors: this.isDark()
             ? [
-              ['rgba(240, 198, 92, 0.30)', 0.0],
-              ['rgba(78, 134, 212, 0.16)', 0.48],
+              ['rgba(220, 206, 174, 0.16)', 0.0],
+              ['rgba(78, 134, 212, 0.14)', 0.48],
               ['rgba(6, 10, 20, 0.0)', 1.0]
             ]
             : [
-              ['rgba(246, 204, 102, 0.36)', 0.0],
-              ['rgba(255, 252, 240, 0.28)', 0.45],
+              ['rgba(255, 253, 246, 0.34)', 0.0],
+              ['rgba(204, 224, 218, 0.20)', 0.48],
               ['rgba(180, 208, 200, 0.0)', 1.0]
             ]
         })
         .scale({
-          x: this.seaAuraPulse ? 1.14 : 0.90,
-          y: this.seaAuraPulse ? 1.14 : 0.90
+          x: this.seaAuraPulse ? 1.12 : 0.92,
+          y: this.seaAuraPulse ? 1.12 : 0.92
         })
-        .opacity(this.seaAuraPulse ? 0.95 : 0.62)
+        .opacity(this.seaAuraPulse ? 0.90 : 0.56)
         .animation({
           duration: 4400,
           curve: Curve.EaseInOut,
@@ -486,38 +486,38 @@ export struct CinematicBackdrop {
           playMode: PlayMode.Alternate
         })
 
-      // 入场 / 海流拨动双环「浮光金漪」水波光环
+      // 入场 / 海流拨动双环「浮光水漪」光环
       Circle()
-        .width(136)
-        .height(136)
+        .width(156)
+        .height(156)
         .fill(Color.Transparent)
-        .stroke(this.isDark() ? 'rgba(246, 210, 114, 0.78)' : 'rgba(214, 158, 46, 0.72)')
-        .strokeWidth(1.8)
+        .stroke(this.isDark() ? 'rgba(246, 224, 168, 0.52)' : 'rgba(255, 252, 242, 0.72)')
+        .strokeWidth(1.5)
         .scale({ x: this.ripple1Scale, y: this.ripple1Scale })
         .opacity(this.ripple1Opacity)
 
       Circle()
-        .width(136)
-        .height(136)
+        .width(156)
+        .height(156)
         .fill(Color.Transparent)
-        .stroke(this.isDark() ? 'rgba(134, 188, 250, 0.56)' : 'rgba(255, 248, 224, 0.88)')
-        .strokeWidth(1.3)
+        .stroke(this.isDark() ? 'rgba(134, 188, 250, 0.44)' : 'rgba(142, 182, 172, 0.56)')
+        .strokeWidth(1.2)
         .scale({ x: this.ripple2Scale, y: this.ripple2Scale })
         .opacity(this.ripple2Opacity)
 
-      // 棋子 A（后景左上向右下斜摆，构成修长清晰的 X 「\」臂）：白玉鎏金王后
+      // 棋子 A（后景左上向右下修长小角度斜摆，构成优雅收窄的 X 「\」臂）：白玉鎏金王后
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.queenCtx)
-          .width(214)
-          .height(264)
+          .width(268)
+          .height(326)
           .translate({
-            x: this.queenFloat ? 10 : -10,
+            x: this.queenFloat ? 9 : -9,
             y: this.queenFloat ? -16 : 16
           })
-          .rotate({ angle: this.queenFloat ? -34.5 : -42.5 })
+          .rotate({ angle: this.queenFloat ? -17.5 : -23.5 })
           .scale({
-            x: this.queenFloat ? 1.03 : 0.98,
-            y: this.queenFloat ? 1.03 : 0.98
+            x: this.queenFloat ? 1.028 : 0.982,
+            y: this.queenFloat ? 1.028 : 0.982
           })
           .animation({
             duration: 4600,
@@ -530,24 +530,24 @@ export struct CinematicBackdrop {
             this.drawSculptedQueen();
           })
       }
-      .translate({ x: this.queenLaunchX - 18, y: this.queenLaunchY - 8 })
+      .translate({ x: this.queenLaunchX - 14, y: this.queenLaunchY - 4 })
       .rotate({ angle: this.queenLaunchRot })
       .scale({ x: this.queenLaunchScale, y: this.queenLaunchScale })
       .opacity(this.queenOpacity)
 
-      // 棋子 B（前景右上向左下斜摆，构成利落交错的 X 「/」臂）：黑曜鎏金骑士
+      // 棋子 B（前景右上向左下修长小角度斜摆，构成优雅收窄的 X 「/」臂）：黑曜鎏金骑士
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.knightCtx)
-          .width(214)
-          .height(264)
+          .width(268)
+          .height(326)
           .translate({
-            x: this.knightFloat ? -11 : 11,
+            x: this.knightFloat ? -10 : 10,
             y: this.knightFloat ? 15 : -15
           })
-          .rotate({ angle: this.knightFloat ? 41.0 : 33.0 })
+          .rotate({ angle: this.knightFloat ? 23.5 : 17.5 })
           .scale({
-            x: this.knightFloat ? 0.985 : 1.035,
-            y: this.knightFloat ? 0.985 : 1.035
+            x: this.knightFloat ? 0.985 : 1.032,
+            y: this.knightFloat ? 0.985 : 1.032
           })
           .animation({
             duration: 3800,
@@ -560,14 +560,14 @@ export struct CinematicBackdrop {
             this.drawSculptedKnight();
           })
       }
-      .translate({ x: this.knightLaunchX + 18, y: this.knightLaunchY + 10 })
+      .translate({ x: this.knightLaunchX + 14, y: this.knightLaunchY + 6 })
       .rotate({ angle: this.knightLaunchRot })
       .scale({ x: this.knightLaunchScale, y: this.knightLaunchScale })
       .opacity(this.knightOpacity)
     }
     .width('100%')
-    .height(300)
-    .position({ x: '2%', y: '24%' })
+    .height(340)
+    .position({ x: '0%', y: '20%' })
     .hitTestBehavior(HitTestMode.None)
   }
 
@@ -603,8 +603,8 @@ export struct CinematicBackdrop {
     ctx.beginPath();
     ctx.moveTo(0, h * 0.34);
     ctx.bezierCurveTo(w * 0.28, h * 0.48, w * 0.62, h * 0.12, w, h * 0.24);
-    ctx.strokeStyle = this.isDark() ? 'rgba(232, 194, 98, 0.34)' : 'rgba(228, 178, 72, 0.42)';
-    ctx.lineWidth = 1.9;
+    ctx.strokeStyle = this.isDark() ? 'rgba(196, 214, 240, 0.16)' : 'rgba(255, 255, 255, 0.38)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
 
@@ -626,12 +626,12 @@ export struct CinematicBackdrop {
 
     const fill = ctx.createLinearGradient(0, h * 0.16, w, h * 0.96);
     if (this.isDark()) {
-      fill.addColorStop(0.0, 'rgba(232, 192, 92, 0.24)');
-      fill.addColorStop(0.48, 'rgba(84, 134, 206, 0.20)');
+      fill.addColorStop(0.0, 'rgba(92, 136, 206, 0.20)');
+      fill.addColorStop(0.48, 'rgba(56, 94, 158, 0.18)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.0)');
     } else {
-      fill.addColorStop(0.0, 'rgba(238, 194, 92, 0.24)');
-      fill.addColorStop(0.48, 'rgba(92, 146, 134, 0.22)');
+      fill.addColorStop(0.0, 'rgba(138, 178, 168, 0.22)');
+      fill.addColorStop(0.48, 'rgba(96, 146, 136, 0.18)');
       fill.addColorStop(1.0, 'rgba(162, 194, 186, 0.0)');
     }
     ctx.fillStyle = fill;
@@ -640,8 +640,8 @@ export struct CinematicBackdrop {
     ctx.beginPath();
     ctx.moveTo(0, h * 0.42);
     ctx.bezierCurveTo(w * 0.32, h * 0.16, w * 0.68, h * 0.54, w, h * 0.22);
-    ctx.strokeStyle = this.isDark() ? 'rgba(248, 240, 224, 0.28)' : 'rgba(255, 250, 236, 0.68)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = this.isDark() ? 'rgba(220, 232, 248, 0.18)' : 'rgba(255, 255, 255, 0.48)';
+    ctx.lineWidth = 1.3;
     ctx.stroke();
   }
 
@@ -671,15 +671,15 @@ export struct CinematicBackdrop {
 
     const fill = ctx.createLinearGradient(0, h * 0.14, w * 0.92, h);
     if (this.isDark()) {
-      fill.addColorStop(0.0, 'rgba(234, 194, 96, 0.28)');
-      fill.addColorStop(0.38, 'rgba(94, 146, 218, 0.22)');
-      fill.addColorStop(0.76, 'rgba(28, 48, 86, 0.18)');
+      fill.addColorStop(0.0, 'rgba(84, 132, 206, 0.22)');
+      fill.addColorStop(0.45, 'rgba(48, 86, 152, 0.18)');
+      fill.addColorStop(0.78, 'rgba(22, 40, 74, 0.16)');
       fill.addColorStop(1.0, 'rgba(5, 6, 10, 0.04)');
     } else {
-      fill.addColorStop(0.0, 'rgba(234, 186, 78, 0.26)');
-      fill.addColorStop(0.40, 'rgba(72, 128, 118, 0.24)');
-      fill.addColorStop(0.78, 'rgba(42, 86, 78, 0.22)');
-      fill.addColorStop(1.0, 'rgba(34, 68, 62, 0.10)');
+      fill.addColorStop(0.0, 'rgba(116, 162, 152, 0.22)');
+      fill.addColorStop(0.44, 'rgba(72, 124, 114, 0.20)');
+      fill.addColorStop(0.78, 'rgba(44, 86, 78, 0.18)');
+      fill.addColorStop(1.0, 'rgba(34, 68, 62, 0.08)');
     }
     ctx.fillStyle = fill;
     ctx.fill();
@@ -690,8 +690,8 @@ export struct CinematicBackdrop {
       const u = i / steps;
       ctx.lineTo(u * w, waveY(u));
     }
-    ctx.strokeStyle = this.isDark() ? 'rgba(255, 240, 200, 0.38)' : 'rgba(255, 250, 232, 0.76)';
-    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = this.isDark() ? 'rgba(224, 236, 250, 0.22)' : 'rgba(255, 255, 255, 0.52)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     const causticY = (u: number): number => {
@@ -699,15 +699,15 @@ export struct CinematicBackdrop {
     };
     const ribbonGrad = ctx.createLinearGradient(0, h * 0.5, w, h * 0.5);
     if (this.isDark()) {
-      ribbonGrad.addColorStop(0.0, 'rgba(234, 194, 96, 0.06)');
-      ribbonGrad.addColorStop(0.32, 'rgba(244, 204, 102, 0.50)');
-      ribbonGrad.addColorStop(0.68, 'rgba(132, 184, 248, 0.44)');
-      ribbonGrad.addColorStop(1.0, 'rgba(132, 184, 248, 0.06)');
+      ribbonGrad.addColorStop(0.0, 'rgba(132, 184, 248, 0.02)');
+      ribbonGrad.addColorStop(0.35, 'rgba(196, 218, 246, 0.16)');
+      ribbonGrad.addColorStop(0.68, 'rgba(132, 184, 248, 0.18)');
+      ribbonGrad.addColorStop(1.0, 'rgba(132, 184, 248, 0.02)');
     } else {
-      ribbonGrad.addColorStop(0.0, 'rgba(232, 178, 62, 0.06)');
-      ribbonGrad.addColorStop(0.34, 'rgba(246, 206, 104, 0.52)');
-      ribbonGrad.addColorStop(0.68, 'rgba(255, 248, 224, 0.58)');
-      ribbonGrad.addColorStop(1.0, 'rgba(255, 248, 224, 0.06)');
+      ribbonGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.02)');
+      ribbonGrad.addColorStop(0.36, 'rgba(255, 255, 255, 0.24)');
+      ribbonGrad.addColorStop(0.68, 'rgba(228, 242, 238, 0.22)');
+      ribbonGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.02)');
     }
     ctx.beginPath();
     ctx.moveTo(0, causticY(0));
@@ -716,7 +716,7 @@ export struct CinematicBackdrop {
       ctx.lineTo(u * w, causticY(u));
     }
     ctx.strokeStyle = ribbonGrad;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 7;
     ctx.lineCap = 'round';
     ctx.stroke();
   }
@@ -735,7 +735,7 @@ export struct CinematicBackdrop {
 
     const cx = w / 2;
     const cy = h / 2;
-    const s = Math.min(w, h) / 172.0;
+    const s = Math.min(w, h) / 156.0;
     const dark = this.isDark();
 
     ctx.save();
@@ -863,7 +863,7 @@ export struct CinematicBackdrop {
 
     const cx = w / 2;
     const cy = h / 2;
-    const s = Math.min(w, h) / 172.0;
+    const s = Math.min(w, h) / 156.0;
     const dark = this.isDark();
 
     ctx.save();

@@ -186,75 +186,73 @@ export struct LuminousCausticsLayer {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 1. 全景斜向丁达尔「鎏金光幕」单向连贯扫光（PlayMode.Normal 持续掠过全屏）
+      // 1. 全景斜向丁达尔柔光幕（单向连贯巡游，改为极克制香槟清光，避免发黄过重）
       Row()
-        .width('92%')
+        .width('86%')
         .height('165%')
-        .position({ x: '4%', y: '-32%' })
+        .position({ x: '7%', y: '-32%' })
         .rotate({ angle: 30 })
         .linearGradient({
           angle: 90,
           colors: this.isDark()
             ? [
-              ['rgba(232, 184, 72, 0.0)', 0.0],
-              ['rgba(232, 184, 72, 0.16)', 0.28],
-              ['rgba(255, 226, 134, 0.34)', 0.48],
-              ['rgba(255, 246, 206, 0.40)', 0.53],
-              ['rgba(232, 184, 72, 0.14)', 0.72],
-              ['rgba(232, 184, 72, 0.0)', 1.0]
+              ['rgba(245, 232, 198, 0.0)', 0.0],
+              ['rgba(238, 214, 152, 0.08)', 0.28],
+              ['rgba(255, 244, 212, 0.16)', 0.50],
+              ['rgba(238, 214, 152, 0.07)', 0.72],
+              ['rgba(245, 232, 198, 0.0)', 1.0]
             ]
             : [
-              ['rgba(232, 174, 48, 0.0)', 0.0],
-              ['rgba(228, 168, 42, 0.18)', 0.26],
-              ['rgba(248, 204, 88, 0.38)', 0.47],
-              ['rgba(255, 244, 196, 0.54)', 0.53],
-              ['rgba(224, 162, 38, 0.16)', 0.74],
-              ['rgba(232, 174, 48, 0.0)', 1.0]
+              ['rgba(255, 252, 242, 0.0)', 0.0],
+              ['rgba(248, 234, 196, 0.12)', 0.28],
+              ['rgba(255, 252, 240, 0.28)', 0.50],
+              ['rgba(248, 234, 196, 0.10)', 0.72],
+              ['rgba(255, 252, 242, 0.0)', 1.0]
             ]
         })
         .translate({
           x: this.sweepActive ? 360 : -360,
           y: this.sweepActive ? 54 : -54
         })
-        .opacity(this.variant === 'home' ? 0.96 : 0.42)
+        .opacity(this.variant === 'home' ? 0.88 : 0.36)
         .animation({
-          duration: this.variant === 'home' ? 5400 : 7800,
+          duration: this.variant === 'home' ? 5800 : 8200,
           curve: Curve.EaseInOut,
           iterations: -1,
           playMode: PlayMode.Normal
         })
 
-      // 2. 次级反向焦散流金光幕（为中下海域与液态玻璃提供持续交错的鎏金折射）
+      // 2. 次级反向清透水光折射幕（极轻盈的月白/珠光折射，衬托底部液态玻璃通透度）
       Row()
         .width('155%')
-        .height(this.variant === 'home' ? 210 : 140)
-        .position({ x: '-27%', y: this.variant === 'home' ? '56%' : '76%' })
+        .height(this.variant === 'home' ? 190 : 130)
+        .position({ x: '-27%', y: this.variant === 'home' ? '58%' : '76%' })
         .rotate({ angle: -19 })
         .linearGradient({
           angle: 180,
           colors: this.isDark()
             ? [
-              ['rgba(232, 188, 78, 0.0)', 0.0],
-              ['rgba(232, 188, 78, 0.22)', 0.40],
-              ['rgba(255, 232, 154, 0.34)', 0.52],
-              ['rgba(232, 188, 78, 0.16)', 0.66],
-              ['rgba(232, 188, 78, 0.0)', 1.0]
+              ['rgba(220, 232, 248, 0.0)', 0.0],
+              ['rgba(226, 214, 184, 0.08)', 0.42],
+              ['rgba(244, 240, 224, 0.14)', 0.52],
+              ['rgba(226, 214, 184, 0.06)', 0.66],
+              ['rgba(220, 232, 248, 0.0)', 1.0]
             ]
             : [
-              ['rgba(236, 182, 62, 0.0)', 0.0],
-              ['rgba(232, 176, 54, 0.24)', 0.38],
-              ['rgba(255, 236, 168, 0.46)', 0.52],
-              ['rgba(232, 176, 54, 0.18)', 0.68],
-              ['rgba(236, 182, 62, 0.0)', 1.0]
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              ['rgba(255, 252, 244, 0.14)', 0.40],
+              ['rgba(255, 255, 255, 0.28)', 0.52],
+              ['rgba(255, 252, 244, 0.10)', 0.68],
+              ['rgba(255, 255, 255, 0.0)', 1.0]
             ]
         })
         .translate({
-          x: this.counterBeamActive ? -92 : 92,
-          y: this.counterBeamActive ? 22 : -22
+          x: this.counterBeamActive ? -84 : 84,
+          y: this.counterBeamActive ? 18 : -18
         })
-        .opacity(this.counterBeamActive ? 0.94 : 0.38)
+        .opacity(this.counterBeamActive ? 0.84 : 0.32)
         .animation({
-          duration: 6200,
+          duration: 6600,
           curve: Curve.EaseInOut,
           iterations: -1,
           playMode: PlayMode.Alternate
@@ -333,14 +331,14 @@ export struct LuminousCausticsLayer {
               radius: '50%',
               colors: this.isDark()
                 ? [
-                  ['rgba(255, 224, 130, 0.34)', 0.0],
-                  ['rgba(232, 182, 68, 0.16)', 0.48],
-                  ['rgba(232, 182, 68, 0.0)', 1.0]
+                  ['rgba(246, 224, 168, 0.16)', 0.0],
+                  ['rgba(164, 194, 236, 0.08)', 0.50],
+                  ['rgba(164, 194, 236, 0.0)', 1.0]
                 ]
                 : [
-                  ['rgba(255, 232, 146, 0.46)', 0.0],
-                  ['rgba(232, 178, 56, 0.22)', 0.50],
-                  ['rgba(232, 178, 56, 0.0)', 1.0]
+                  ['rgba(255, 250, 234, 0.30)', 0.0],
+                  ['rgba(234, 222, 190, 0.12)', 0.52],
+                  ['rgba(234, 222, 190, 0.0)', 1.0]
                 ]
             })
             .position({ x: orb.xPct, y: orb.yPct })
@@ -425,7 +423,7 @@ export struct LuminousCausticsLayer {
   }
 
   /**
-   * 预绘焦散波纹网 A：宽柔鎏金水波光带 + 椭圆形水光折射斑（仅绘制一次）
+   * 预绘焦散波纹网 A：无色清透珠光水波折射丝（仅绘制一次，无浓重黄色污染，纯粹折射律动）
    */
   private drawCausticMeshA(): void {
     const w = this.causticACtx.width;
@@ -439,7 +437,7 @@ export struct LuminousCausticsLayer {
     const dark = this.isDark();
     const steps = 64;
 
-    // 绘制 4 条交织的有机鎏金焦散丝带
+    // 绘制 4 条极细清透的珠光水波折射丝带
     for (let k = 0; k < 4; k++) {
       const baseY = h * (0.18 + k * 0.21);
       const amp = h * (0.075 + (k % 2) * 0.032);
@@ -448,17 +446,17 @@ export struct LuminousCausticsLayer {
 
       const grad = ctx.createLinearGradient(0, baseY - amp, w, baseY + amp);
       if (dark) {
-        grad.addColorStop(0.0, 'rgba(232, 186, 74, 0.0)');
-        grad.addColorStop(0.28, 'rgba(246, 206, 98, 0.26)');
-        grad.addColorStop(0.52, 'rgba(255, 240, 178, 0.42)');
-        grad.addColorStop(0.76, 'rgba(232, 186, 74, 0.22)');
-        grad.addColorStop(1.0, 'rgba(232, 186, 74, 0.0)');
+        grad.addColorStop(0.0, 'rgba(220, 232, 248, 0.0)');
+        grad.addColorStop(0.30, 'rgba(226, 236, 248, 0.09)');
+        grad.addColorStop(0.52, 'rgba(255, 252, 242, 0.16)');
+        grad.addColorStop(0.76, 'rgba(216, 230, 246, 0.08)');
+        grad.addColorStop(1.0, 'rgba(220, 232, 248, 0.0)');
       } else {
-        grad.addColorStop(0.0, 'rgba(222, 164, 42, 0.0)');
-        grad.addColorStop(0.26, 'rgba(234, 180, 56, 0.28)');
-        grad.addColorStop(0.52, 'rgba(255, 244, 194, 0.52)');
-        grad.addColorStop(0.76, 'rgba(222, 164, 42, 0.24)');
-        grad.addColorStop(1.0, 'rgba(222, 164, 42, 0.0)');
+        grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+        grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.16)');
+        grad.addColorStop(0.52, 'rgba(255, 255, 255, 0.34)');
+        grad.addColorStop(0.76, 'rgba(255, 255, 255, 0.14)');
+        grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
       }
 
       ctx.beginPath();
@@ -473,27 +471,27 @@ export struct LuminousCausticsLayer {
         }
       }
       ctx.strokeStyle = grad;
-      ctx.lineWidth = k % 2 === 0 ? 11 : 6;
+      ctx.lineWidth = k % 2 === 0 ? 5.0 : 2.8;
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      // 叠一条锐利金丝芯线增强水面折光锋芒
-      ctx.strokeStyle = dark ? 'rgba(255, 244, 198, 0.38)' : 'rgba(255, 248, 214, 0.62)';
-      ctx.lineWidth = 1.6;
+      // 叠一条极细清透银白水光芯线
+      ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.0;
       ctx.stroke();
     }
 
-    // 点缀 3 处波峰跃金折射光节点
+    // 点缀 3 处极柔和无色水光折射光晕
     const nodes: [number, number, number][] = [
-      [w * 0.32, h * 0.30, 38],
-      [w * 0.62, h * 0.48, 46],
-      [w * 0.46, h * 0.72, 34]
+      [w * 0.32, h * 0.30, 34],
+      [w * 0.62, h * 0.48, 40],
+      [w * 0.46, h * 0.72, 30]
     ];
     for (const n of nodes) {
       const rGrad = ctx.createRadialGradient(n[0], n[1], 2, n[0], n[1], n[2]);
-      rGrad.addColorStop(0.0, dark ? 'rgba(255, 244, 196, 0.46)' : 'rgba(255, 246, 204, 0.62)');
-      rGrad.addColorStop(0.45, dark ? 'rgba(240, 194, 82, 0.18)' : 'rgba(232, 174, 48, 0.24)');
-      rGrad.addColorStop(1.0, 'rgba(232, 174, 48, 0.0)');
+      rGrad.addColorStop(0.0, dark ? 'rgba(255, 252, 240, 0.18)' : 'rgba(255, 255, 255, 0.38)');
+      rGrad.addColorStop(0.50, dark ? 'rgba(214, 228, 248, 0.06)' : 'rgba(255, 255, 255, 0.12)');
+      rGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
       ctx.fillStyle = rGrad;
       ctx.beginPath();
       ctx.arc(n[0], n[1], n[2], 0, Math.PI * 2);
@@ -502,7 +500,7 @@ export struct LuminousCausticsLayer {
   }
 
   /**
-   * 预绘焦散波纹网 B：逆向高频碎金丝线与折射水纹环（与网 A 逆向交错产生水波跃金干涉）
+   * 预绘焦散波纹网 B：逆向极细无色水纹折射丝（与网 A 交错呈现纯净轻灵的光学水波）
    */
   private drawCausticMeshB(): void {
     const w = this.causticBCtx.width;
@@ -524,15 +522,15 @@ export struct LuminousCausticsLayer {
 
       const grad = ctx.createLinearGradient(w, baseY - amp, 0, baseY + amp);
       if (dark) {
-        grad.addColorStop(0.0, 'rgba(246, 206, 98, 0.0)');
-        grad.addColorStop(0.32, 'rgba(255, 224, 128, 0.34)');
-        grad.addColorStop(0.64, 'rgba(136, 192, 250, 0.24)');
-        grad.addColorStop(1.0, 'rgba(246, 206, 98, 0.0)');
+        grad.addColorStop(0.0, 'rgba(220, 234, 250, 0.0)');
+        grad.addColorStop(0.34, 'rgba(232, 240, 252, 0.12)');
+        grad.addColorStop(0.64, 'rgba(148, 196, 248, 0.12)');
+        grad.addColorStop(1.0, 'rgba(220, 234, 250, 0.0)');
       } else {
-        grad.addColorStop(0.0, 'rgba(226, 166, 38, 0.0)');
-        grad.addColorStop(0.34, 'rgba(238, 182, 54, 0.36)');
-        grad.addColorStop(0.62, 'rgba(255, 246, 202, 0.56)');
-        grad.addColorStop(1.0, 'rgba(226, 166, 38, 0.0)');
+        grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+        grad.addColorStop(0.34, 'rgba(255, 255, 255, 0.20)');
+        grad.addColorStop(0.62, 'rgba(246, 252, 250, 0.34)');
+        grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
       }
 
       ctx.beginPath();
@@ -547,14 +545,14 @@ export struct LuminousCausticsLayer {
         }
       }
       ctx.strokeStyle = grad;
-      ctx.lineWidth = k === 1 ? 8.5 : 4.5;
+      ctx.lineWidth = k === 1 ? 4.0 : 2.2;
       ctx.lineCap = 'round';
       ctx.stroke();
     }
 
-    // 两组细锐折射水波光弧
-    ctx.strokeStyle = dark ? 'rgba(255, 232, 152, 0.34)' : 'rgba(232, 174, 48, 0.38)';
-    ctx.lineWidth = 1.5;
+    // 两组细锐清透水波光弧
+    ctx.strokeStyle = dark ? 'rgba(226, 238, 252, 0.12)' : 'rgba(255, 255, 255, 0.30)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.ellipse(w * 0.44, h * 0.44, w * 0.16, h * 0.11, -0.24, 0, Math.PI * 1.45);
     ctx.stroke();

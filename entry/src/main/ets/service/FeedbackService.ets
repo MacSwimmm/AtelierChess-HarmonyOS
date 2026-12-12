@@ -18,6 +18,7 @@ const PREF_STORE_NAME = 'atelier_settings';
 
 export const KEY_HAPTIC_ENABLED = 'hapticEnabled';
 export const KEY_SOUND_ENABLED = 'soundEnabled';
+export const KEY_PRO_MODE_ENABLED = 'proModeEnabled';
 
 class FeedbackService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -45,6 +46,7 @@ class FeedbackService {
     // 先写入默认值，保证 UI 首帧即可读到开关状态
     AppStorage.setOrCreate<boolean>(KEY_HAPTIC_ENABLED, true);
     AppStorage.setOrCreate<boolean>(KEY_SOUND_ENABLED, true);
+    AppStorage.setOrCreate<boolean>(KEY_PRO_MODE_ENABLED, false);
 
     this.loadSettings(context);
     this.probeHapticEffects();
@@ -57,6 +59,16 @@ class FeedbackService {
 
   isSoundEnabled(): boolean {
     return AppStorage.get<boolean>(KEY_SOUND_ENABLED) ?? true;
+  }
+
+  isProModeEnabled(): boolean {
+    return AppStorage.get<boolean>(KEY_PRO_MODE_ENABLED) ?? false;
+  }
+
+  setProModeEnabled(enabled: boolean): void {
+    AppStorage.setOrCreate<boolean>(KEY_PRO_MODE_ENABLED, enabled);
+    this.persist(KEY_PRO_MODE_ENABLED, enabled);
+    this.tap();
   }
 
   setHapticEnabled(enabled: boolean): void {
@@ -116,8 +128,10 @@ class FeedbackService {
       this.prefStore = store;
       const haptic = store.getSync(KEY_HAPTIC_ENABLED, true) as boolean;
       const sound = store.getSync(KEY_SOUND_ENABLED, true) as boolean;
+      const proMode = store.getSync(KEY_PRO_MODE_ENABLED, false) as boolean;
       AppStorage.setOrCreate<boolean>(KEY_HAPTIC_ENABLED, haptic);
       AppStorage.setOrCreate<boolean>(KEY_SOUND_ENABLED, sound);
+      AppStorage.setOrCreate<boolean>(KEY_PRO_MODE_ENABLED, proMode);
     }).catch((err: Error) => {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'load preferences failed: %{public}s', err.message);
     });

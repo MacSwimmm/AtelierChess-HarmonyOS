@@ -83,9 +83,10 @@ const PROMOTION_CHOICES: PromotionChoice[] = [
 struct Index {
   @StorageProp('topSafePx') topSafePx: number = 0;
   @StorageProp('bottomSafePx') bottomSafePx: number = 0;
-  // 振动 / 音效开关（由 FeedbackService 持久化并同步到 AppStorage）
+  // 振动 / 音效 / 专业模式开关（由 FeedbackService 持久化并同步到 AppStorage）
   @StorageProp('hapticEnabled') hapticEnabled: boolean = true;
   @StorageProp('soundEnabled') soundEnabled: boolean = true;
+  @StorageProp('proModeEnabled') proModeEnabled: boolean = false;
   // 个人战绩与残局通关进度（由 ChessStatsService 持久化并实时同步）
   @StorageProp('statsTotalGames') statsTotalGames: number = 0;
   @StorageProp('statsWins') statsWins: number = 0;
@@ -152,14 +153,17 @@ struct Index {
     whiteAdvantage: 0
   };
 
-  // Stockfish 引擎异步状态 + 态势透视 / 恶手刹停 / 整局胜势曲线
+  // Stockfish 引擎异步状态 + 态势透视 / 恶手刹停 / 整局胜势曲线 / 底部白话轻提示
   @State private isAiThinking: boolean = false;
   @State private isHintLoading: boolean = false;
   @State private evalLabel: string = '0.0';
+  @State private evalWhiteCp: number = 0;
   @State private evalWhiteRatio: number = 0.5;
   @State private evalDepth: number = 0;
   @State private tacticalSightEnabled: boolean = false;
   @State private sightBtnPressed: boolean = false;
+  @State private stripNoticeText: string = '';
+  @State private stripNoticeIsAccent: boolean = true;
   @State private coachBannerKind: string = ''; // '' | 'blunder' | 'brilliant'
   @State private coachBannerText: string = '';
   @State private turningPointPly: number = -1;
@@ -167,6 +171,7 @@ struct Index {
   private searchToken: number = 0;
   private lastHumanEvalCp: number = 0;
   private coachAutoHideTimer: number = -1;
+  private stripNoticeTimer: number = -1;
   private plyEvalRecords: PlyEvalRecord[] = [];
   private sparklineSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private sparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
@@ -208,6 +213,81 @@ struct Index {
     this.stopClock();
     this.clearPuzzleTimer();
     this.clearCoachTimer();
+    this.clearStripNoticeTimer();
+  }
+
+  private clearStripNoticeTimer(): void {
+    if (this.stripNoticeTimer !== -1) {
+      clearTimeout(this.stripNoticeTimer);
+      this.stripNoticeTimer = -1;
+    }
+  }
+
+  private clearStripNotice(): void {
+    this.clearStripNoticeTimer();
+    this.stripNoticeText = '';
+  }
+
+  /**
+   * 底部液态玻璃条短暂展示一句大白话提示，到点自动收起恢复记谱流
+   */
+  private showStripNotice(text: string, durationMs: number, isAccent: boolean = true): void {
+    this.clearStripNoticeTimer();
+    this.stripNoticeText = text;
+    this.stripNoticeIsAccent = isAccent;
+    this.stripNoticeTimer = setTimeout(() => {
+      this.stripNoticeTimer = -1;
+      this.stripNoticeText = '';
+    }, durationMs);
+  }
+
+  /**
+   * 将冷冰冰的引擎厘兵评分翻译成以「你」为视角的大白话局势词
+   */
+  private getFriendlyEvalLabel(): string {
+    const sign = this.humanColor === 'w' ? 1 : -1;
+    const hcp = this.evalWhiteCp * sign;
+    if (hcp >= 9000) {
+      return '可绝杀';
+    }
+    if (hcp <= -9000) {
+      return '危局';
+    }
+    if (hcp >= 420) {
+      return '你大优';
+    }
+    if (hcp >= 160) {
+      return '你占优';
+    }
+    if (hcp >= 55) {
+      return '你小优';
+    }
+    if (hcp <= -420) {
+      return '很危险';
+    }
+    if (hcp <= -160) {
+      return '偏危险';
+    }
+    if (hcp <= -55) {
+      return '略被动';
+    }
+    return '均势';
+  }
+
+  private getFriendlyEvalDetail(): string {
+    const sign = this.humanColor === 'w' ? 1 : -1;
+    const hcp = this.evalWhiteCp * sign;
+    const tag = this.getFriendlyEvalLabel();
+    if (Math.abs(hcp) >= 9000) {
+      return hcp > 0 ? '局势解读：你已握有强制杀棋机会' : '局势解读：对手已形成杀网，请立刻防守';
+    }
+    const pawns = (Math.abs(hcp) / 100.0).toFixed(1);
+    if (Math.abs(hcp) < 55) {
+      return `局势解读：双方势均力敌（评分 ${this.evalLabel}）`;
+    }
+    return hcp > 0
+      ? `局势解读：${tag}，约领先对手 ${pawns} 个兵（${this.evalLabel}）`
+      : `局势解读：${tag}，约落后对手 ${pawns} 个兵（${this.evalLabel}）`;
   }
 
   private clearCoachTimer(): void {
@@ -271,19 +351,21 @@ struct Index {
 
     if (dropCp >= 220) {
       this.clearCoachTimer();
+      this.clearStripNotice();
       this.coachBannerKind = 'blunder';
       if (currHumanCp <= -9000) {
-        this.coachBannerText = '漏着 · 陷入杀网';
+        this.coachBannerText = '危险 · 踏入杀网';
       } else {
         const dropStr = Math.min(9.9, dropCp / 100.0).toFixed(1);
-        this.coachBannerText = `漏着 (-${dropStr})`;
+        this.coachBannerText = `这步亏了 (-${dropStr})`;
       }
       feedbackService.tap();
     } else if (dropCp <= -180) {
       this.clearCoachTimer();
+      this.clearStripNotice();
       this.coachBannerKind = 'brilliant';
       const gainStr = Math.min(9.9, Math.abs(dropCp) / 100.0).toFixed(1);
-      this.coachBannerText = `✦ 妙手 (+${gainStr}) · 精准抓住战机`;
+      this.coachBannerText = `✦ 漂亮！这步赚大了 (+${gainStr})`;
       this.coachAutoHideTimer = setTimeout(() => {
         if (this.coachBannerKind === 'brilliant') {
           this.coachBannerKind = '';
@@ -723,8 +805,10 @@ struct Index {
     this.isAiThinking = false;
     this.isHintLoading = false;
     this.evalLabel = '0.0';
+    this.evalWhiteCp = 0;
     this.evalWhiteRatio = 0.5;
     this.evalDepth = 0;
+    this.clearStripNotice();
     this.resetCoachAndEvalCurve();
     this.currentOpening = undefined;
     this.replayPly = -1;
@@ -827,6 +911,7 @@ struct Index {
   private executePlayerMove(move: ChessMove): void {
     const movedColor = move.piece.color;
     this.dismissCoachBanner();
+    this.clearStripNotice();
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
@@ -919,6 +1004,7 @@ struct Index {
           return;
         }
         this.evalLabel = res.evalLabel;
+        this.evalWhiteCp = res.evalWhiteCp;
         this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
         this.evalDepth = res.depth;
         this.recordPlyEvalAndCheckCoach(this.moveHistory.length, res.evalWhiteCp, res.evalWhiteAdvantageRatio);
@@ -956,6 +1042,7 @@ struct Index {
       this.isHintLoading = false;
       if (res.ok && res.bestMoveUci.length >= 4) {
         this.evalLabel = res.evalLabel;
+        this.evalWhiteCp = res.evalWhiteCp;
         this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
         this.evalDepth = res.depth;
         const move = this.engine.findLegalMoveByUci(res.bestMoveUci);
@@ -1733,67 +1820,74 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 8, right: 8 })
 
-        // 态势透视镜开关（◎）：实时显示 64 格火力场、悬子红框预警与落点安危预判
-        Stack({ alignContent: Alignment.Center }) {
+        // 专业模式专属：态势透视镜开关（◎），普通模式下完全隐藏保持棋盘纯净
+        if (this.proModeEnabled) {
           Stack({ alignContent: Alignment.Center }) {
-            Text('◎')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(
-                this.tacticalSightEnabled
-                  ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
-                  : this.t().inkPrimary
-              )
+            Stack({ alignContent: Alignment.Center }) {
+              Text('◎')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(
+                  this.tacticalSightEnabled
+                    ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                    : this.t().inkPrimary
+                )
+            }
+            .width(34)
+            .height(34)
+            .borderRadius(AtelierMetrics.PILL_RADIUS)
+            .backgroundEffect({
+              radius: glassBlurRadius(false, this.t().isDark),
+              saturation: glassSaturation(this.t()),
+              brightness: glassBrightness(this.t()),
+              color: this.tacticalSightEnabled
+                ? this.t().accentSoftFill
+                : (this.sightBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill)
+            })
+            .border({
+              width: this.tacticalSightEnabled ? 1.0 : 0,
+              color: this.tacticalSightEnabled ? this.t().accentSoftBorder : Color.Transparent
+            })
+            .shadow({
+              radius: this.tacticalSightEnabled ? 16 : 14,
+              color: this.tacticalSightEnabled ? this.t().accentGlow : this.t().glassShadow,
+              offsetX: 0,
+              offsetY: 5
+            })
+
+            GlassOpticalRim({
+              themeMode: this.themeMode,
+              cornerRadius: AtelierMetrics.PILL_RADIUS,
+              specularWidth: '54%',
+              causticWidth: '38%'
+            })
           }
           .width(34)
           .height(34)
-          .borderRadius(AtelierMetrics.PILL_RADIUS)
-          .backgroundEffect({
-            radius: glassBlurRadius(false, this.t().isDark),
-            saturation: glassSaturation(this.t()),
-            brightness: glassBrightness(this.t()),
-            color: this.tacticalSightEnabled
-              ? this.t().accentSoftFill
-              : (this.sightBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill)
+          .margin({ right: 6 })
+          .scale({ x: this.sightBtnPressed ? 0.90 : 1.0, y: this.sightBtnPressed ? 0.90 : 1.0 })
+          .animation({
+            duration: this.sightBtnPressed ? 90 : 360,
+            curve: this.sightBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
           })
-          .border({
-            width: this.tacticalSightEnabled ? 1.0 : 0,
-            color: this.tacticalSightEnabled ? this.t().accentSoftBorder : Color.Transparent
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.sightBtnPressed = true;
+              feedbackService.tap();
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.sightBtnPressed = false;
+            }
           })
-          .shadow({
-            radius: this.tacticalSightEnabled ? 16 : 14,
-            color: this.tacticalSightEnabled ? this.t().accentGlow : this.t().glassShadow,
-            offsetX: 0,
-            offsetY: 5
-          })
-
-          GlassOpticalRim({
-            themeMode: this.themeMode,
-            cornerRadius: AtelierMetrics.PILL_RADIUS,
-            specularWidth: '54%',
-            causticWidth: '38%'
+          .onClick(() => {
+            this.tacticalSightEnabled = !this.tacticalSightEnabled;
+            this.boardVersion++;
+            if (this.tacticalSightEnabled) {
+              this.showStripNotice('已开透视 · 红框=快丢子 · 红圈=别走 · 金圈=白赚', 4200, true);
+            } else {
+              this.showStripNotice('已关透视 · 恢复纯净棋盘', 2200, false);
+            }
           })
         }
-        .width(34)
-        .height(34)
-        .margin({ right: 6 })
-        .scale({ x: this.sightBtnPressed ? 0.90 : 1.0, y: this.sightBtnPressed ? 0.90 : 1.0 })
-        .animation({
-          duration: this.sightBtnPressed ? 90 : 360,
-          curve: this.sightBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
-        })
-        .onTouch((event: TouchEvent) => {
-          if (event.type === TouchType.Down) {
-            this.sightBtnPressed = true;
-            feedbackService.tap();
-          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-            this.sightBtnPressed = false;
-          }
-        })
-        .onClick(() => {
-          this.tacticalSightEnabled = !this.tacticalSightEnabled;
-          this.boardVersion++;
-        })
 
         Stack({ alignContent: Alignment.Center }) {
           Row({ space: 4 }) {
@@ -1802,11 +1896,17 @@ struct Index {
                 ? `${this.replayPly}/${this.moveHistory.length}`
                 : (this.gameMode === 'puzzle'
                   ? `${this.currentPuzzleIdx + 1}/${CHESS_PUZZLES.length}`
-                  : (this.gameMode === 'ai' ? this.evalLabel : `#${this.moveNumber}`))
+                  : (this.gameMode === 'ai'
+                    ? (this.proModeEnabled ? this.evalLabel : this.getFriendlyEvalLabel())
+                    : `#${this.moveNumber}`))
             )
-              .fontSize(12.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+              .fontColor(
+                (this.gameMode === 'ai' && this.replayPly < 0 && this.evalWhiteCp * (this.humanColor === 'w' ? 1 : -1) <= -160)
+                  ? this.t().checkStamp
+                  : (this.t().isDark ? this.t().accent : this.t().accentDeep)
+              )
           }
           .width('100%')
           .height(34)
@@ -1827,8 +1927,14 @@ struct Index {
             causticWidth: '42%'
           })
         }
-        .width(58)
+        .width(66)
         .height(34)
+        .onClick(() => {
+          if (this.gameMode === 'ai' && this.replayPly < 0) {
+            feedbackService.tap();
+            this.showStripNotice(this.getFriendlyEvalDetail(), 3600, true);
+          }
+        })
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: this.getTopSafeVp() + 8, bottom: 6 })
@@ -1858,11 +1964,11 @@ struct Index {
         Row().height(8)
       }
 
-      // 4. 悬空圆角双主题棋盘（支持态势透视光学层）
+      // 4. 悬空圆角双主题棋盘（仅在专业模式开启态势透视时叠加战术光学层）
       ChessBoardCanvas({
         boardVersion: this.boardVersion,
         moveAnimSeq: this.moveAnimSeq,
-        tacticalSightEnabled: this.tacticalSightEnabled,
+        tacticalSightEnabled: this.proModeEnabled && this.tacticalSightEnabled,
         themeMode: this.themeMode,
         boardSize: this.boardSizeVp,
         boardFlipped: this.boardFlipped,
@@ -1885,10 +1991,36 @@ struct Index {
       // 5. 下方棋手信息条（与上方棋手信息条对称紧贴棋盘）
       this.PlayerQuietRow(false)
 
-      // 6. 横向 SAN 记谱流 / 恶手刹停「一念重走」交互条 / 残局战术提示胶囊
+      // 6. 横向 SAN 记谱流 / 透视开关白话轻提示 / 恶手刹停「一念重走」交互条 / 残局战术提示胶囊
       Stack({ alignContent: Alignment.Center }) {
         Row() {
-          if (this.gameMode === 'puzzle') {
+          if (this.stripNoticeText.length > 0) {
+            Row({ space: 6 }) {
+              if (this.stripNoticeIsAccent) {
+                Row()
+                  .width(6)
+                  .height(6)
+                  .borderRadius(999)
+                  .backgroundColor(this.t().accent)
+              }
+              Text(this.stripNoticeText)
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(
+                  this.stripNoticeIsAccent
+                    ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                    : this.t().inkMuted
+                )
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.clearStripNotice();
+            })
+          } else if (this.gameMode === 'puzzle') {
             Text(this.puzzleFeedbackText.length > 0 ? this.puzzleFeedbackText : this.getCurrentPuzzle().themeTag)
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
@@ -1930,7 +2062,7 @@ struct Index {
                   this.handleBlunderRetry(false);
                 })
 
-              Text('✦ 正解')
+              Text('✦ 看好棋')
                 .fontSize(11)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
@@ -1961,10 +2093,18 @@ struct Index {
               .width('100%')
               .textAlign(TextAlign.Center)
           } else if (this.moveHistory.length === 0) {
-            Text(this.tacticalSightEnabled ? '态势透视已开启 · 悬子红框 · 落点安危环' : '轻触棋子开始对弈 · 点右上 ◎ 开启态势透视')
+            Text(
+              this.proModeEnabled
+                ? (this.tacticalSightEnabled ? '透视中 · 红框=快丢子 · 红圈=别走 · 金圈=白赚' : '轻触棋子开始对弈 · 点右上 ◎ 开启态势透视')
+                : '轻触棋子开始对弈 · 落子后可点选棋谱复盘'
+            )
               .fontSize(11)
-              .fontColor(this.tacticalSightEnabled ? (this.t().isDark ? this.t().accent : this.t().accentDeep) : this.t().inkSubtle)
-              .letterSpacing(0.6)
+              .fontColor(
+                (this.proModeEnabled && this.tacticalSightEnabled)
+                  ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                  : this.t().inkSubtle
+              )
+              .letterSpacing(0.4)
               .width('100%')
               .textAlign(TextAlign.Center)
           } else {
@@ -2126,7 +2266,7 @@ struct Index {
               ? this.t().accentSoftFill
               : this.t().segmentTrackBg
           )
-      } else if (this.gameMode === 'ai' && this.isAiSide(this.getStripColor(isTopStrip)) && this.evalDepth > 0) {
+      } else if (this.proModeEnabled && this.gameMode === 'ai' && this.isAiSide(this.getStripColor(isTopStrip)) && this.evalDepth > 0) {
         Text(`D${this.evalDepth}`)
           .fontSize(10.5)
           .fontWeight(FontWeight.Medium)
@@ -2412,6 +2552,35 @@ struct Index {
             }
             .width('100%')
 
+            // 局内快捷切换专业模式
+            Row({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text('专业模式')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkPrimary)
+                Text('显示精准引擎分值与态势透视镜（◎）')
+                  .fontSize(11)
+                  .fontColor(this.t().inkMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              LiquidGlassToggle({
+                isOn: this.proModeEnabled,
+                themeMode: this.themeMode,
+                onToggle: (next: boolean) => {
+                  feedbackService.setProModeEnabled(next);
+                  if (!next && this.tacticalSightEnabled) {
+                    this.tacticalSightEnabled = false;
+                  }
+                  this.boardVersion++;
+                }
+              })
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: 2 })
+
             // 进入完整设置页（振动 / 音效 / 主题）
             Row() {
               SpringPillButton({
@@ -2670,7 +2839,13 @@ struct Index {
             .width('100%')
           }
 
-          // 分组一：触感与声音
+          // 分组一：对弈体验（专业模式开关）
+          this.SettingsSectionLabel('对弈体验  ·  PLAY MODE')
+          LiquidGlassCard({ themeMode: this.themeMode }) {
+            this.SettingsToggleRow('pro')
+          }
+
+          // 分组二：触感与声音
           this.SettingsSectionLabel('触感与声音  ·  HAPTICS & SOUND')
           LiquidGlassCard({ themeMode: this.themeMode }) {
             this.SettingsToggleRow('haptic')
@@ -2794,13 +2969,13 @@ struct Index {
   }
 
   /**
-   * 设置开关行（kind: 'haptic' | 'sound'），直接读取组件状态以保证响应式刷新
+   * 设置开关行（kind: 'haptic' | 'sound' | 'pro'），直接读取组件状态以保证响应式刷新
    */
   @Builder
   SettingsToggleRow(kind: string) {
     Row({ space: 14 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Text(kind === 'haptic' ? '≈' : '♪')
+        Text(kind === 'haptic' ? '≈' : (kind === 'sound' ? '♪' : '◎'))
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
@@ -2811,11 +2986,17 @@ struct Index {
       .backgroundColor(this.t().accentSoftFill)
 
       Column({ space: 2 }) {
-        Text(kind === 'haptic' ? '振动反馈' : '落子音效')
+        Text(kind === 'haptic' ? '振动反馈' : (kind === 'sound' ? '落子音效' : '专业模式'))
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.t().inkPrimary)
-        Text(kind === 'haptic' ? '按键轻触与棋子落盘时的细腻马达触感' : '棋子落到棋盘上清脆的“哒”声')
+        Text(
+          kind === 'haptic'
+            ? '按键轻触与棋子落盘时的细腻马达触感'
+            : (kind === 'sound'
+              ? '棋子落到棋盘上清脆的“哒”声'
+              : '开启精准引擎分值、搜索深度与态势透视镜（红框/火力/落点安危）')
+        )
           .fontSize(11.5)
           .fontColor(this.t().inkMuted)
       }
@@ -2823,14 +3004,20 @@ struct Index {
       .layoutWeight(1)
 
       LiquidGlassToggle({
-        isOn: kind === 'haptic' ? this.hapticEnabled : this.soundEnabled,
+        isOn: kind === 'haptic' ? this.hapticEnabled : (kind === 'sound' ? this.soundEnabled : this.proModeEnabled),
         themeMode: this.themeMode,
         onToggle: (next: boolean) => {
           if (kind === 'haptic') {
             feedbackService.setHapticEnabled(next);
-          } else {
+          } else if (kind === 'sound') {
             feedbackService.tap();
             feedbackService.setSoundEnabled(next);
+          } else {
+            feedbackService.setProModeEnabled(next);
+            if (!next && this.tacticalSightEnabled) {
+              this.tacticalSightEnabled = false;
+            }
+            this.boardVersion++;
           }
         }
       })

@@ -579,7 +579,7 @@ export struct ChessBoardCanvas {
       }
     }
 
-    // 1.5 态势透视镜：64 格火力控制热力场（仅开启透视时绘制）
+    // 1.5 专业模式·态势透视镜：64 格轻柔火力热力场（仅在专业模式开启透视时绘制）
     let tacticalMap: TacticalBoardMap | undefined = undefined;
     if (this.tacticalSightEnabled) {
       tacticalMap = analyzeTacticalBoard(this.boardMatrix);
@@ -663,7 +663,7 @@ export struct ChessBoardCanvas {
       }
     }
 
-    // 6.5 态势透视镜：悬子取景框预警 & 焦点格火力比徽标（画在棋子上方保证清晰不遮挡）
+    // 6.5 专业模式·态势透视镜：悬子四角红框预警 & 焦点格攻防火力比徽标
     if (tacticalMap !== undefined) {
       this.drawHangingBracketsAndBadges(tacticalMap, cell);
     }
@@ -741,20 +741,19 @@ export struct ChessBoardCanvas {
         const diff = wAtk - bAtk;
 
         if (diff > 0) {
-          const alpha = Math.min(isDark ? 0.22 : 0.16, 0.055 * diff);
+          const alpha = Math.min(isDark ? 0.18 : 0.13, 0.045 * diff);
           ctx.fillStyle = isDark
             ? `rgba(116, 184, 246, ${alpha.toFixed(3)})`
             : `rgba(35, 118, 96, ${alpha.toFixed(3)})`;
           ctx.fillRect(x, y, cell, cell);
         } else if (diff < 0) {
-          const alpha = Math.min(isDark ? 0.22 : 0.15, 0.055 * Math.abs(diff));
+          const alpha = Math.min(isDark ? 0.18 : 0.12, 0.045 * Math.abs(diff));
           ctx.fillStyle = isDark
             ? `rgba(228, 174, 84, ${alpha.toFixed(3)})`
             : `rgba(176, 114, 52, ${alpha.toFixed(3)})`;
           ctx.fillRect(x, y, cell, cell);
         } else {
-          // 势均力敌焦点争夺格
-          ctx.fillStyle = isDark ? 'rgba(232, 198, 112, 0.10)' : 'rgba(206, 154, 48, 0.10)';
+          ctx.fillStyle = isDark ? 'rgba(232, 198, 112, 0.08)' : 'rgba(206, 154, 48, 0.08)';
           ctx.fillRect(x, y, cell, cell);
         }
       }
@@ -765,8 +764,8 @@ export struct ChessBoardCanvas {
     const ctx = this.baseCtx;
     const isDark = this.t().isDark;
 
-    // 1. 悬子精密四隅取景框（Leica 风格警告角标）
-    const arm = Math.max(5.5, cell * 0.21);
+    // 1. 悬子精密四隅取景框（红框 = 要白丢/被小换大，橙框 = 攻多守少）
+    const arm = Math.max(6.0, cell * 0.22);
     const pad = 2.6;
     for (const hp of map.hangingPieces) {
       const v = this.toVisual(hp.row, hp.col);
@@ -779,29 +778,28 @@ export struct ChessBoardCanvas {
 
       ctx.save();
       ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = isCrit ? 2.1 : 1.7;
+      ctx.lineWidth = isCrit ? 2.2 : 1.8;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      // 左上角
       ctx.beginPath();
       ctx.moveTo(x + pad, y + pad + arm);
       ctx.lineTo(x + pad, y + pad);
       ctx.lineTo(x + pad + arm, y + pad);
       ctx.stroke();
-      // 右上角
+
       ctx.beginPath();
       ctx.moveTo(x + cell - pad - arm, y + pad);
       ctx.lineTo(x + cell - pad, y + pad);
       ctx.lineTo(x + cell - pad, y + pad + arm);
       ctx.stroke();
-      // 左下角
+
       ctx.beginPath();
       ctx.moveTo(x + pad, y + cell - pad - arm);
       ctx.lineTo(x + pad, y + cell - pad);
       ctx.lineTo(x + pad + arm, y + cell - pad);
       ctx.stroke();
-      // 右下角
+
       ctx.beginPath();
       ctx.moveTo(x + cell - pad - arm, y + cell - pad);
       ctx.lineTo(x + cell - pad, y + cell - pad);
@@ -810,7 +808,7 @@ export struct ChessBoardCanvas {
       ctx.restore();
     }
 
-    // 2. 焦点争夺格（攻防交火 >= 3 或有棋子被双方瞄准）右上角微型火力比徽标
+    // 2. 焦点争夺格右上角微型火力比（白攻:黑攻）
     const badgeFont = Math.max(7.5, Math.round(cell * 0.18));
     ctx.save();
     ctx.font = `600 ${badgeFont}vp sans-serif`;
@@ -828,11 +826,10 @@ export struct ChessBoardCanvas {
           continue;
         }
         const v = this.toVisual(br, bc);
-        const label = `${wAtk}:${bAtk}`;
         const bx = (v.col + 1) * cell - 3.0;
         const by = v.row * cell + 2.5;
-        ctx.fillStyle = isDark ? 'rgba(255, 240, 198, 0.88)' : 'rgba(34, 46, 40, 0.78)';
-        ctx.fillText(label, bx, by);
+        ctx.fillStyle = isDark ? 'rgba(255, 240, 198, 0.86)' : 'rgba(34, 46, 40, 0.76)';
+        ctx.fillText(`${wAtk}:${bAtk}`, bx, by);
       }
     }
     ctx.restore();

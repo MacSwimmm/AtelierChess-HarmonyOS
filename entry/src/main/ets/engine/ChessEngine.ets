@@ -35,7 +35,16 @@ interface MinorPieceInfo {
   sqColor: number;
 }
 
+export interface ReplaySnapshot {
+  boardMatrix: (Piece | undefined)[][];
+  lastMove: ChessMove | undefined;
+  checkedKingSquare: SquareCoord | undefined;
+  turn: PieceColor;
+  moveNumber: number;
+}
+
 export class ChessEngine {
+  private initialFen: string = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   private board: (Piece | undefined)[][] = [];
   private turn: PieceColor = 'w';
   private castling: CastlingRights = {
@@ -61,6 +70,7 @@ export class ChessEngine {
   }
 
   public loadFen(fen: string): void {
+    this.initialFen = fen.trim();
     this.board = [];
     for (let r = 0; r < 8; r++) {
       const rowArr: (Piece | undefined)[] = [];
@@ -157,6 +167,33 @@ export class ChessEngine {
 
   public canUndo(): boolean {
     return this.undoStack.length > 0;
+  }
+
+  /**
+   * 无损获取指定半步数（0 = 开局，history.length = 当前局面）的复盘盘面快照
+   */
+  public getSnapshotAtPly(ply: number): ReplaySnapshot {
+    const targetPly = Math.max(0, Math.min(ply, this.history.length));
+    const replay = new ChessEngine();
+    replay.loadFen(this.initialFen);
+    for (let i = 0; i < targetPly; i++) {
+      const uci = this.history[i].uci;
+      const legal = replay.findLegalMoveByUci(uci);
+      if (legal) {
+        replay.makeMove(legal);
+      }
+    }
+    const status = replay.getGameStatus();
+    const checkedKing = (status === 'check' || status === 'checkmate')
+      ? replay.findKing(replay.getTurn())
+      : undefined;
+    return {
+      boardMatrix: replay.getBoardSnapshot(),
+      lastMove: replay.getLastMove(),
+      checkedKingSquare: checkedKing,
+      turn: replay.getTurn(),
+      moveNumber: replay.getFullMoveNumber()
+    };
   }
 
   public toFen(): string {

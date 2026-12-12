@@ -4,8 +4,22 @@
 
 export type PieceColor = 'w' | 'b';
 export type PieceKind = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
-export type GameMode = 'ai' | 'local';
+export type GameMode = 'ai' | 'local' | 'puzzle';
 export type TabletopOrientation = 'face_to_face' | 'classic';
+
+export interface TimeControlPreset {
+  id: string;
+  label: string;
+  initialSeconds: number;   // 0 表示不限时
+  incrementSeconds: number; // 每步加秒（Fischer）
+}
+
+export const TIME_CONTROL_PRESETS: TimeControlPreset[] = [
+  { id: 'unlimited', label: '不限时', initialSeconds: 0, incrementSeconds: 0 },
+  { id: 'blitz32', label: '3+2', initialSeconds: 180, incrementSeconds: 2 },
+  { id: 'blitz50', label: '5+0', initialSeconds: 300, incrementSeconds: 0 },
+  { id: 'rapid10', label: '10+0', initialSeconds: 600, incrementSeconds: 0 }
+];
 
 export type GameStatus =
   | 'playing'

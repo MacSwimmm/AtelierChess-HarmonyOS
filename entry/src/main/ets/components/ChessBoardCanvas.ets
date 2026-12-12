@@ -87,6 +87,16 @@ export struct ChessBoardCanvas {
   @State private rippleScale: number = 0.4;
   @State private rippleOpacity: number = 0;
 
+  // 落盘「跃金星漪」次级流金光环 + 6 向碎金微粒迸散 + 棋盘顶边流金扫光
+  @State private goldHaloScale: number = 0.3;
+  @State private goldHaloOpacity: number = 0;
+  @State private sparkBurstSpread: number = 0;
+  @State private sparkBurstOpacity: number = 0;
+  @State private sparkBurstCapture: boolean = false;
+  @State private rimSheenSweep: boolean = false;
+
+  private readonly sparkAngles: number[] = [0, 60, 120, 180, 240, 300];
+
   // 动画代数防抖与状态追踪
   private pendingSyncTimer: number = -1;
   private animTimers: number[] = [];
@@ -94,6 +104,12 @@ export struct ChessBoardCanvas {
   private lastAnimatedSeq: number = 0;
   private hiddenDestPrimary: SquareCoord | undefined = undefined;
   private hiddenDestRook: SquareCoord | undefined = undefined;
+
+  aboutToAppear(): void {
+    setTimeout(() => {
+      this.rimSheenSweep = true;
+    }, 120);
+  }
 
   aboutToDisappear(): void {
     this.clearScheduledTimers();
@@ -157,6 +173,8 @@ export struct ChessBoardCanvas {
     this.rookVisible = false;
     this.capVisible = false;
     this.rippleVisible = false;
+    this.goldHaloOpacity = 0;
+    this.sparkBurstOpacity = 0;
   }
 
   /**
@@ -282,17 +300,23 @@ export struct ChessBoardCanvas {
         });
       }
 
-      // 落盘瞬间触发暖金微光涟漪（270ms 触盘时柔和扩散）
+      // 落盘瞬间触发「跃金星漪」双环涟漪 + 6 向碎金迸散（260ms 触盘时与音效/震感精准对齐）
       const rippleTimer = setTimeout(() => {
         if (gen !== this.animGeneration) {
           return;
         }
+        const isCap = move.captured !== undefined;
         // 棋子触盘瞬间：“哒”声 + 同步触感（与涟漪帧对齐）
-        this.onPieceLanded(move.captured !== undefined);
+        this.onPieceLanded(isCap);
         this.rippleX = endX;
         this.rippleY = endY;
         this.rippleScale = 0.42;
-        this.rippleOpacity = 0.68;
+        this.rippleOpacity = isCap ? 0.85 : 0.72;
+        this.goldHaloScale = 0.30;
+        this.goldHaloOpacity = isCap ? 0.90 : 0.68;
+        this.sparkBurstCapture = isCap;
+        this.sparkBurstSpread = 0.0;
+        this.sparkBurstOpacity = isCap ? 0.95 : 0.78;
         this.rippleVisible = true;
 
         const rippleAnimTimer = setTimeout(() => {
@@ -300,14 +324,30 @@ export struct ChessBoardCanvas {
             return;
           }
           uiCtx.animateTo({
-            duration: 380,
+            duration: 420,
             curve: Curve.EaseOut
           }, () => {
-            this.rippleScale = 1.32;
+            this.rippleScale = isCap ? 1.48 : 1.32;
             this.rippleOpacity = 0.0;
+            this.sparkBurstSpread = 1.0;
+            this.sparkBurstOpacity = 0.0;
           });
         }, 16);
         this.animTimers.push(rippleAnimTimer);
+
+        const goldHaloTimer = setTimeout(() => {
+          if (gen !== this.animGeneration) {
+            return;
+          }
+          uiCtx.animateTo({
+            duration: 480,
+            curve: Curve.EaseOut
+          }, () => {
+            this.goldHaloScale = isCap ? 1.72 : 1.50;
+            this.goldHaloOpacity = 0.0;
+          });
+        }, 55);
+        this.animTimers.push(goldHaloTimer);
       }, 260);
       this.animTimers.push(rippleTimer);
 
@@ -369,7 +409,7 @@ export struct ChessBoardCanvas {
           this.onSquareTap(boardRow, boardCol);
         })
 
-      // 2. 落盘主色微光涟漪（原生 GPU 合成缩放与透明度）
+      // 2. 落盘「跃金星漪」主色光环 + 次级流金光环 + 6 向碎金微光迸散（纯 GPU 合成）
       Stack({ alignContent: Alignment.Center }) {
         Circle()
           .width(this.getCellSize() * 0.78)
@@ -384,6 +424,52 @@ export struct ChessBoardCanvas {
       .scale({ x: this.rippleScale, y: this.rippleScale })
       .opacity(this.rippleVisible ? this.rippleOpacity : 0)
       .hitTestBehavior(HitTestMode.None)
+
+      Stack({ alignContent: Alignment.Center }) {
+        Circle()
+          .width(this.getCellSize() * 0.84)
+          .height(this.getCellSize() * 0.84)
+          .fill(Color.Transparent)
+          .stroke(this.t().isDark ? '#F3CF74' : '#D8AE56')
+          .strokeWidth(1.4)
+      }
+      .width(this.getCellSize())
+      .height(this.getCellSize())
+      .translate({ x: this.rippleX, y: this.rippleY })
+      .scale({ x: this.goldHaloScale, y: this.goldHaloScale })
+      .opacity(this.rippleVisible ? this.goldHaloOpacity : 0)
+      .hitTestBehavior(HitTestMode.None)
+
+      if (this.rippleVisible) {
+        Stack({ alignContent: Alignment.Center }) {
+          ForEach(this.sparkAngles, (deg: number) => {
+            Row()
+              .width(this.sparkBurstCapture ? 4.8 : 3.8)
+              .height(this.sparkBurstCapture ? 4.8 : 3.8)
+              .borderRadius(999)
+              .backgroundColor(this.t().isDark ? '#FFE69E' : '#F2C96B')
+              .shadow({
+                radius: 7,
+                color: this.t().isDark ? 'rgba(243, 207, 116, 0.92)' : 'rgba(214, 166, 72, 0.85)',
+                offsetX: 0,
+                offsetY: 0
+              })
+              .translate({
+                x: Math.cos(deg * Math.PI / 180) * this.getCellSize() * (this.sparkBurstCapture ? 0.68 : 0.52) * this.sparkBurstSpread,
+                y: Math.sin(deg * Math.PI / 180) * this.getCellSize() * (this.sparkBurstCapture ? 0.68 : 0.52) * this.sparkBurstSpread
+              })
+              .scale({
+                x: 1.0 - 0.55 * this.sparkBurstSpread,
+                y: 1.0 - 0.55 * this.sparkBurstSpread
+              })
+          }, (deg: number) => `spark_${deg}`)
+        }
+        .width(this.getCellSize())
+        .height(this.getCellSize())
+        .translate({ x: this.rippleX, y: this.rippleY })
+        .opacity(this.sparkBurstOpacity)
+        .hitTestBehavior(HitTestMode.None)
+      }
 
       // 3. 被吃棋子渐隐层（原生 GPU 合成淡出）
       Canvas(this.capCtx)
@@ -419,6 +505,29 @@ export struct ChessBoardCanvas {
         .onReady(() => {
           this.isFlyReady = true;
         })
+      // 6. 棋盘顶边「浮光掠影」极慢流金扫光（6.8s 纯 GPU 平移，模拟阳光掠过棋盘切边）
+      Row()
+        .width(this.boardSize * 0.44)
+        .height(1.8)
+        .linearGradient({
+          angle: 90,
+          colors: [
+            ['rgba(255, 255, 255, 0.0)', 0.0],
+            [this.t().isDark ? 'rgba(243, 207, 116, 0.85)' : 'rgba(255, 245, 210, 0.96)', 0.5],
+            ['rgba(255, 255, 255, 0.0)', 1.0]
+          ]
+        })
+        .translate({
+          x: this.rimSheenSweep ? this.boardSize * 0.72 : -this.boardSize * 0.20,
+          y: 0.6
+        })
+        .animation({
+          duration: 6800,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width(this.boardSize)
     .height(this.boardSize)

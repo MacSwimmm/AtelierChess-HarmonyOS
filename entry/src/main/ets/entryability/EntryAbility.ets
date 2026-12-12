@@ -6,6 +6,7 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { feedbackService } from '../service/FeedbackService';
+import { chessStatsService } from '../service/ChessStatsService';
 
 const DOMAIN = 0x3200;
 
@@ -18,8 +19,9 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       hilog.error(DOMAIN, 'AtelierChess', 'setColorMode failed: %{public}s', JSON.stringify(err));
     }
-    // 初始化触感马达与落子音效（预加载 SoundPool，读取振动/音效开关）
+    // 初始化触感马达、落子音效与战绩残局进度持久化
     feedbackService.init(this.context);
+    chessStatsService.init(this.context);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onCreate');
   }
 

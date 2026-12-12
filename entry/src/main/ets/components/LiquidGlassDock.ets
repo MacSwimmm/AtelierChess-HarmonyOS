@@ -121,7 +121,7 @@ export struct GlassOpticalRim {
 }
 
 /**
- * 唯一主行动胶囊按钮（通透染色液态玻璃：素影态为松柏翡翠透亮玻璃白字，影金态为琥珀金透亮玻璃黑字）
+ * 唯一主行动胶囊按钮（极致通透水润液态玻璃：素影态为清透翡翠水光玻璃 + 深松柏锐利文字，影金态为透亮琥珀金玻璃）
  */
 @Component
 export struct CinematicGoldButton {
@@ -139,9 +139,17 @@ export struct CinematicGoldButton {
 
   private getTintedGlassColor(): string {
     if (this.t().isDark) {
-      return this.isPressed ? 'rgba(239, 206, 120, 0.72)' : 'rgba(228, 192, 99, 0.56)';
+      return this.isPressed ? 'rgba(239, 206, 120, 0.52)' : 'rgba(228, 192, 99, 0.34)';
     }
-    return this.isPressed ? 'rgba(32, 92, 78, 0.48)' : 'rgba(22, 76, 63, 0.34)';
+    return this.isPressed ? 'rgba(24, 102, 82, 0.24)' : 'rgba(24, 102, 82, 0.13)';
+  }
+
+  private getPrimaryInkColor(): string {
+    return this.t().isDark ? '#FFF8E6' : '#113A2F';
+  }
+
+  private getSubInkColor(): string {
+    return this.t().isDark ? 'rgba(255, 245, 218, 0.80)' : 'rgba(17, 58, 47, 0.78)';
   }
 
   build() {
@@ -151,29 +159,19 @@ export struct CinematicGoldButton {
           Text(this.icon)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
-            .fontColor(this.t().accentTextOnFill)
+            .fontColor(this.getPrimaryInkColor())
         }
         Column({ space: 1 }) {
           Text(this.label)
             .fontSize(15.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.t().accentTextOnFill)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.getPrimaryInkColor())
             .letterSpacing(0.4)
-            .textShadow(
-              this.t().isDark
-                ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-                : { radius: 6, color: 'rgba(10, 32, 26, 0.30)', offsetX: 0, offsetY: 1 }
-            )
           if (this.subLabel.length > 0) {
             Text(this.subLabel)
               .fontSize(11)
-              .fontWeight(FontWeight.Regular)
-              .fontColor(this.t().isDark ? 'rgba(5, 6, 10, 0.78)' : 'rgba(255, 255, 255, 0.90)')
-              .textShadow(
-                this.t().isDark
-                  ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-                  : { radius: 4, color: 'rgba(10, 32, 26, 0.26)', offsetX: 0, offsetY: 1 }
-              )
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.getSubInkColor())
           }
         }
         .alignItems(HorizontalAlign.Start)
@@ -181,22 +179,22 @@ export struct CinematicGoldButton {
 
         Text('→')
           .fontSize(17)
-          .fontWeight(FontWeight.Regular)
-          .fontColor(this.t().accentTextOnFill)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.getPrimaryInkColor())
       }
       .width('100%')
       .height(56)
       .padding({ left: 24, right: 22 })
       .borderRadius(AtelierMetrics.PILL_RADIUS)
       .backgroundEffect({
-        radius: glassBlurRadius(false, this.t().isDark),
-        saturation: glassSaturation(this.t()),
-        brightness: this.t().isDark ? 1.08 : 1.05,
+        radius: this.t().isDark ? 6 : 3.2,
+        saturation: 2.1,
+        brightness: this.t().isDark ? 1.12 : 1.11,
         color: this.getTintedGlassColor()
       })
       .shadow({
-        radius: this.isPressed ? 32 : 24,
-        color: this.t().accentGlow,
+        radius: this.isPressed ? 28 : 22,
+        color: this.t().isDark ? this.t().accentGlow : 'rgba(20, 56, 46, 0.16)',
         offsetX: 0,
         offsetY: 8
       })
@@ -204,8 +202,8 @@ export struct CinematicGoldButton {
       GlassOpticalRim({
         themeMode: this.themeMode,
         cornerRadius: AtelierMetrics.PILL_RADIUS,
-        specularWidth: '68%',
-        causticWidth: '50%'
+        specularWidth: '70%',
+        causticWidth: '52%'
       })
     }
     .width('100%')

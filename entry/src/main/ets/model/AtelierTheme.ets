@@ -161,16 +161,16 @@ export const LIGHT_THEME: AtelierThemeColors = {
 
   checkStamp: '#C5463E',
 
-  // 浅色三层光学晶透液态玻璃：极低微白底 + 外层微暗全反射轮廓 + 内层纯白镜面高光边 + 底部焦散回光
-  glassClearFill: 'rgba(255, 255, 255, 0.14)',
-  glassClearPressed: 'rgba(255, 255, 255, 0.30)',
-  glassDockFill: 'rgba(255, 255, 255, 0.15)',
-  glassSheetFill: 'rgba(250, 249, 246, 0.56)',
-  glassGradTop: 'rgba(255, 255, 255, 0.46)',
-  glassGradUpper: 'rgba(255, 255, 255, 0.10)',
+  // 浅色三层光学晶透液态玻璃：超低底色 + 超低模糊 + 锐利双边高光，真正通透水润
+  glassClearFill: 'rgba(255, 255, 255, 0.06)',
+  glassClearPressed: 'rgba(255, 255, 255, 0.18)',
+  glassDockFill: 'rgba(255, 255, 255, 0.07)',
+  glassSheetFill: 'rgba(250, 249, 246, 0.44)',
+  glassGradTop: 'rgba(255, 255, 255, 0.28)',
+  glassGradUpper: 'rgba(255, 255, 255, 0.05)',
   glassGradMid: 'rgba(255, 255, 255, 0.0)',
-  glassGradLower: 'rgba(255, 255, 255, 0.03)',
-  glassGradBottom: 'rgba(255, 255, 255, 0.26)',
+  glassGradLower: 'rgba(255, 255, 255, 0.02)',
+  glassGradBottom: 'rgba(255, 255, 255, 0.18)',
   glassOuterRimTop: 'rgba(22, 28, 25, 0.09)',
   glassOuterRimBottom: 'rgba(22, 28, 25, 0.20)',
   glassOuterRimSide: 'rgba(22, 28, 25, 0.13)',
@@ -327,17 +327,17 @@ export function glassLensStops(theme: AtelierThemeColors): [ResourceColor, numbe
  */
 export function glassBlurRadius(isSheet: boolean, isDark: boolean = false): number {
   if (isSheet) {
-    return isDark ? 16 : 18;
+    return isDark ? 15 : 14;
   }
-  return isDark ? 7 : 9;
+  return isDark ? 6 : 5;
 }
 
 export function glassSaturation(theme: AtelierThemeColors): number {
-  return theme.isDark ? 2.05 : 1.65;
+  return theme.isDark ? 2.05 : 1.75;
 }
 
 export function glassBrightness(theme: AtelierThemeColors): number {
-  return theme.isDark ? 1.12 : 1.10;
+  return theme.isDark ? 1.12 : 1.07;
 }
 
 export class AtelierMetrics {

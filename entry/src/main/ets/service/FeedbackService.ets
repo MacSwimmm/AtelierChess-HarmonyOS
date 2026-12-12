@@ -76,7 +76,7 @@ class FeedbackService {
   }
 
   /**
-   * 按键轻触反馈（30ms 内去抖，避免连续触发叠加）
+   * 按键触感反馈：清晰干脆的机械短振（优先使用 API 18+ VibratorPatternBuilder 高振幅瞬态波形）
    */
   tap(): void {
     if (!this.isHapticEnabled()) {
@@ -87,18 +87,18 @@ class FeedbackService {
       return;
     }
     this.lastTapMs = now;
-    this.vibrateWith(this.tapEffectId, 60, 10);
+    this.vibrateTap();
   }
 
   /**
-   * 棋子落盘：“哒”声 + 厚实触感（吃子时声音更重并带二次轻碰）
+   * 棋子落盘：“哒”声 + 饱满强感马达震动（普通落子单次厚实撞击，吃子同步 28ms 双击震感）
    */
   pieceDrop(isCapture: boolean): void {
     if (this.isSoundEnabled()) {
       this.playDropSound(isCapture);
     }
     if (this.isHapticEnabled()) {
-      this.vibrateWith(this.dropEffectId, isCapture ? 100 : 82, isCapture ? 26 : 18);
+      this.vibrateDrop(isCapture);
     }
   }
 
@@ -138,7 +138,7 @@ class FeedbackService {
   }
 
   private probeHapticEffects(): void {
-    this.tapEffectId = this.pickSupported(['haptic.effect.soft', 'haptic.clock.timer']);
+    this.tapEffectId = this.pickSupported(['haptic.effect.hard', 'haptic.effect.sharp', 'haptic.clock.timer']);
     this.dropEffectId = this.pickSupported(['haptic.effect.hard', 'haptic.effect.sharp', 'haptic.clock.timer']);
   }
 
@@ -156,11 +156,52 @@ class FeedbackService {
   }
 
   /**
-   * 优先使用系统预置触感（有真实马达质感），不支持时退化为极短时长振动
+   * 按键强触感：满幅瞬态短冲击，避免轻触几乎无感
    */
-  private vibrateWith(effectId: string, intensity: number, fallbackMs: number): void {
+  private vibrateTap(): void {
+    const attr: vibrator.VibrateAttribute = { id: 0, usage: 'physicalFeedback' };
     try {
-      const attr: vibrator.VibrateAttribute = { id: 0, usage: 'touch' };
+      const builder = new vibrator.VibratorPatternBuilder();
+      builder.addTransientEvent(0, { intensity: 94, frequency: 62 });
+      const effect: vibrator.VibrateFromPattern = { type: 'pattern', pattern: builder.build() };
+      vibrator.startVibration(effect, attr).catch(() => {
+        this.vibrateFallback(this.tapEffectId, 100, 26);
+      });
+    } catch (_err) {
+      this.vibrateFallback(this.tapEffectId, 100, 26);
+    }
+  }
+
+  /**
+   * 落子强触感：模拟实木棋子击打桌面（瞬态撞击 + 短促低频余震；吃子与 28ms 双击音频对齐）
+   */
+  private vibrateDrop(isCapture: boolean): void {
+    const attr: vibrator.VibrateAttribute = { id: 0, usage: 'physicalFeedback' };
+    try {
+      const builder = new vibrator.VibratorPatternBuilder();
+      if (isCapture) {
+        builder.addTransientEvent(0, { intensity: 82, frequency: 68 });
+        builder.addTransientEvent(28, { intensity: 100, frequency: 38 });
+        builder.addContinuousEvent(34, 34, { intensity: 100, frequency: 32 });
+      } else {
+        builder.addTransientEvent(0, { intensity: 100, frequency: 44 });
+        builder.addContinuousEvent(6, 28, { intensity: 96, frequency: 36 });
+      }
+      const effect: vibrator.VibrateFromPattern = { type: 'pattern', pattern: builder.build() };
+      vibrator.startVibration(effect, attr).catch(() => {
+        this.vibrateFallback(this.dropEffectId, 100, isCapture ? 55 : 40);
+      });
+    } catch (_err) {
+      this.vibrateFallback(this.dropEffectId, 100, isCapture ? 55 : 40);
+    }
+  }
+
+  /**
+   * 兜底振动：优先使用系统满幅 hard 预置触感，否则使用足够明显时长的马达驱动
+   */
+  private vibrateFallback(effectId: string, intensity: number, fallbackMs: number): void {
+    try {
+      const attr: vibrator.VibrateAttribute = { id: 0, usage: 'physicalFeedback' };
       if (effectId.length > 0) {
         const preset: vibrator.VibratePreset = {
           type: 'preset',
@@ -169,7 +210,7 @@ class FeedbackService {
           intensity: intensity
         };
         vibrator.startVibration(preset, attr).catch(() => {
-          // 用户关闭了系统触感或马达忙碌时静默忽略
+          // 静默忽略
         });
       } else {
         const timed: vibrator.VibrateTime = { type: 'time', duration: fallbackMs };

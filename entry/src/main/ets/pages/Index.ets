@@ -656,14 +656,8 @@ struct Index {
   @Builder
   CinematicHomeView() {
     Column() {
-      // 顶部栏：左侧 SCENE 01 场景编号 + 右侧一键深浅双主题液态玻璃胶囊
+      // 顶部栏：右侧深浅双主题胶囊 + 设置按钮（左上留白，让主标题上移舒展）
       Row() {
-        Text('SCENE 01')
-          .fontSize(11)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.t().heroTagColor)
-          .letterSpacing(2.6)
-
         Blank()
 
         // 深浅双主题一键切换高透液态玻璃胶囊
@@ -717,13 +711,13 @@ struct Index {
           this.toggleTheme();
         })
 
-        // 设置入口（高透液态玻璃圆形按钮）
+        // 设置入口（高透液态玻璃圆形按钮，使用鸿蒙原生单色矢量齿轮图标）
         Stack({ alignContent: Alignment.Center }) {
           Stack({ alignContent: Alignment.Center }) {
-            Text('⚙')
+            SymbolGlyph($r('sys.symbol.gearshape'))
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.t().inkPrimary)
+              .fontColor([this.t().inkPrimary])
           }
           .width(36)
           .height(36)
@@ -764,27 +758,27 @@ struct Index {
         })
       }
       .width('100%')
-      .padding({ left: 24, right: 24, top: this.getTopSafeVp() + 20 })
+      .padding({ left: 24, right: 24, top: this.getTopSafeVp() + 12 })
 
-      // 首页主标题区（遵循沉浸摄影排版纪律：54vp Medium、-0.02em 字距、克制无多余发光）
+      // 首页主标题区（上移舒展 + 62vp Display 杂志级大字）
       Column({ space: 8 }) {
         Text('Atelier\nChess')
-          .fontSize(54)
+          .fontSize(62)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.t().heroTitleColor)
-          .lineHeight(56)
-          .letterSpacing(-1.1)
+          .lineHeight(63)
+          .letterSpacing(-1.4)
 
         Text('纯粹对弈')
-          .fontSize(14)
+          .fontSize(15)
           .fontWeight(FontWeight.Regular)
           .fontColor(this.t().heroSubtitleColor)
-          .letterSpacing(2.4)
+          .letterSpacing(2.6)
           .margin({ top: 4 })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 24, right: 24, top: 16 })
+      .padding({ left: 24, right: 24, top: 2 })
 
       Blank()
 
@@ -858,12 +852,17 @@ struct Index {
         })
 
         Text('FIDE FULL RULES  ·  NATIVE C++ NAPI')
-          .fontSize(10)
+          .fontSize(10.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.t().inkSubtle)
+          .fontColor(this.t().isDark ? this.t().inkSubtle : 'rgba(246, 244, 238, 0.84)')
           .letterSpacing(1.8)
           .width('100%')
           .textAlign(TextAlign.Center)
+          .textShadow(
+            this.t().isDark
+              ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+              : { radius: 8, color: 'rgba(16, 20, 18, 0.42)', offsetX: 0, offsetY: 1 }
+          )
           .margin({ top: 6 })
       }
       .width('100%')

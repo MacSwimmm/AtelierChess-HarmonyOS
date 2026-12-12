@@ -121,7 +121,7 @@ export struct GlassOpticalRim {
 }
 
 /**
- * 唯一主行动胶囊按钮（素影态为纯净深松柏青白字，影金态为暖金黑字；无多余描边）
+ * 唯一主行动胶囊按钮（通透染色液态玻璃：素影态为松柏翡翠透亮玻璃白字，影金态为琥珀金透亮玻璃黑字）
  */
 @Component
 export struct CinematicGoldButton {
@@ -137,47 +137,80 @@ export struct CinematicGoldButton {
     return getAtelierTheme(this.themeMode);
   }
 
-  build() {
-    Row({ space: 10 }) {
-      if (this.icon.length > 0) {
-        Text(this.icon)
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.t().accentTextOnFill)
-      }
-      Column({ space: 1 }) {
-        Text(this.label)
-          .fontSize(15.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.t().accentTextOnFill)
-          .letterSpacing(0.4)
-        if (this.subLabel.length > 0) {
-          Text(this.subLabel)
-            .fontSize(11)
-            .fontWeight(FontWeight.Regular)
-            .fontColor(this.t().isDark ? 'rgba(5, 6, 10, 0.72)' : 'rgba(255, 255, 255, 0.80)')
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+  private getTintedGlassColor(): string {
+    if (this.t().isDark) {
+      return this.isPressed ? 'rgba(239, 206, 120, 0.72)' : 'rgba(228, 192, 99, 0.56)';
+    }
+    return this.isPressed ? 'rgba(32, 92, 78, 0.48)' : 'rgba(22, 76, 63, 0.34)';
+  }
 
-      Text('→')
-        .fontSize(17)
-        .fontWeight(FontWeight.Regular)
-        .fontColor(this.t().accentTextOnFill)
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row({ space: 10 }) {
+        if (this.icon.length > 0) {
+          Text(this.icon)
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.t().accentTextOnFill)
+        }
+        Column({ space: 1 }) {
+          Text(this.label)
+            .fontSize(15.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.t().accentTextOnFill)
+            .letterSpacing(0.4)
+            .textShadow(
+              this.t().isDark
+                ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+                : { radius: 6, color: 'rgba(10, 32, 26, 0.30)', offsetX: 0, offsetY: 1 }
+            )
+          if (this.subLabel.length > 0) {
+            Text(this.subLabel)
+              .fontSize(11)
+              .fontWeight(FontWeight.Regular)
+              .fontColor(this.t().isDark ? 'rgba(5, 6, 10, 0.78)' : 'rgba(255, 255, 255, 0.90)')
+              .textShadow(
+                this.t().isDark
+                  ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+                  : { radius: 4, color: 'rgba(10, 32, 26, 0.26)', offsetX: 0, offsetY: 1 }
+              )
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Text('→')
+          .fontSize(17)
+          .fontWeight(FontWeight.Regular)
+          .fontColor(this.t().accentTextOnFill)
+      }
+      .width('100%')
+      .height(56)
+      .padding({ left: 24, right: 22 })
+      .borderRadius(AtelierMetrics.PILL_RADIUS)
+      .backgroundEffect({
+        radius: glassBlurRadius(false, this.t().isDark),
+        saturation: glassSaturation(this.t()),
+        brightness: this.t().isDark ? 1.08 : 1.05,
+        color: this.getTintedGlassColor()
+      })
+      .shadow({
+        radius: this.isPressed ? 32 : 24,
+        color: this.t().accentGlow,
+        offsetX: 0,
+        offsetY: 8
+      })
+
+      GlassOpticalRim({
+        themeMode: this.themeMode,
+        cornerRadius: AtelierMetrics.PILL_RADIUS,
+        specularWidth: '68%',
+        causticWidth: '50%'
+      })
     }
     .width('100%')
     .height(56)
-    .padding({ left: 24, right: 22 })
-    .borderRadius(AtelierMetrics.PILL_RADIUS)
-    .backgroundColor(this.isPressed ? this.t().accentBright : this.t().accent)
-    .shadow({
-      radius: this.isPressed ? 32 : 24,
-      color: this.t().accentGlow,
-      offsetX: 0,
-      offsetY: 8
-    })
-    .scale({ x: this.isPressed ? 0.98 : 1.0, y: this.isPressed ? 0.98 : 1.0 })
+    .scale({ x: this.isPressed ? 0.975 : 1.0, y: this.isPressed ? 0.975 : 1.0 })
     .animation({
       duration: this.isPressed ? AtelierMetrics.GLASS_PRESS_MS : AtelierMetrics.CTA_TRANSITION_MS,
       curve: this.isPressed ? Curve.EaseOut : curves.springMotion(0.40, 0.78)

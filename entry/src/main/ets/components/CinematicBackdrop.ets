@@ -505,14 +505,14 @@ export struct CinematicBackdrop {
         .scale({ x: this.ripple2Scale, y: this.ripple2Scale })
         .opacity(this.ripple2Opacity)
 
-      // 棋子 A（后景左上向右下斜摆，构成舒展平衡的 X 「\」臂）：白玉鎏金王后
+      // 棋子 A（后景左上向右下斜摆，与骑士拉开舒展间距构成通透 X 「\」臂）：白玉鎏金王后
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.queenCtx)
           .width(268)
           .height(326)
           .translate({
             x: this.queenFloat ? 9 : -9,
-            y: this.queenFloat ? -16 : 16
+            y: this.queenFloat ? -15 : 15
           })
           .rotate({ angle: this.queenFloat ? -25.0 : -31.0 })
           .scale({
@@ -530,19 +530,19 @@ export struct CinematicBackdrop {
             this.drawSculptedQueen();
           })
       }
-      .translate({ x: this.queenLaunchX - 22, y: this.queenLaunchY - 6 })
+      .translate({ x: this.queenLaunchX - 42, y: this.queenLaunchY - 2 })
       .rotate({ angle: this.queenLaunchRot })
       .scale({ x: this.queenLaunchScale, y: this.queenLaunchScale })
       .opacity(this.queenOpacity)
 
-      // 棋子 B（前景右上向左下斜摆，构成舒展平衡的 X 「/」臂）：黑曜鎏金骑士
+      // 棋子 B（前景右上向左下斜摆，与王后拉开舒展间距构成通透 X 「/」臂）：黑曜鎏金骑士
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.knightCtx)
           .width(268)
           .height(326)
           .translate({
             x: this.knightFloat ? -10 : 10,
-            y: this.knightFloat ? 15 : -15
+            y: this.knightFloat ? 14 : -14
           })
           .rotate({ angle: this.knightFloat ? 31.0 : 25.0 })
           .scale({
@@ -560,14 +560,14 @@ export struct CinematicBackdrop {
             this.drawSculptedKnight();
           })
       }
-      .translate({ x: this.knightLaunchX + 22, y: this.knightLaunchY + 8 })
+      .translate({ x: this.knightLaunchX + 42, y: this.knightLaunchY + 12 })
       .rotate({ angle: this.knightLaunchRot })
       .scale({ x: this.knightLaunchScale, y: this.knightLaunchScale })
       .opacity(this.knightOpacity)
     }
     .width('100%')
     .height(340)
-    .position({ x: '0%', y: '20%' })
+    .position({ x: '0%', y: '23.2%' })
     .hitTestBehavior(HitTestMode.None)
   }
 

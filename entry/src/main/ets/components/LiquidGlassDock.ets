@@ -116,6 +116,7 @@ export struct GlassOpticalRim {
     .height('100%')
     .borderRadius(this.cornerRadius)
     .clip(true)
+    .renderGroup(true)
     .hitTestBehavior(HitTestMode.None)
   }
 }
@@ -405,7 +406,10 @@ export struct GlassDockItem {
 }
 
 /**
- * 通用高透光学液态玻璃卡片容器（首页与设置页分组复用）
+ * 通用高透光学液态玻璃卡片容器（首页、设置页与长列表复用）
+ * - fastGlass = false：完整实时折射（backgroundEffect / 原生 ImmersiveMaterial）
+ * - fastGlass = true：专供残局列表等滚动场景，保留完整光学透镜渐层、内外双折射描边与顶部灯丝高光，
+ *   配合 renderGroup 硬件离屏缓存，避免每帧多卡并发高斯模糊造成的掉帧卡顿
  */
 @Component
 export struct LiquidGlassCard {
@@ -414,20 +418,100 @@ export struct LiquidGlassCard {
   @Prop padH: number = 18;
   @Prop padV: number = 6;
   @Prop isSheet: boolean = false;
+  @Prop fastGlass: boolean = false;
   @BuilderParam content: () => void;
-
-  @State private measuredHeight: number = 0;
 
   private t(): AtelierThemeColors {
     return getAtelierTheme(this.themeMode);
   }
 
   private getMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    if (this.fastGlass) {
+      return undefined;
+    }
     return buildHarmonyLiquidGlass(uiMaterial.ImmersiveStyle.ULTRA_THIN, this.t(), false);
   }
 
+  private fastGlassStops(): [ResourceColor, number][] {
+    if (this.t().isDark) {
+      return [
+        ['rgba(34, 46, 72, 0.64)', 0.0],
+        ['rgba(14, 20, 35, 0.50)', 0.48],
+        ['rgba(30, 36, 52, 0.60)', 1.0]
+      ];
+    }
+    return [
+      ['rgba(255, 255, 255, 0.74)', 0.0],
+      ['rgba(250, 252, 250, 0.48)', 0.46],
+      ['rgba(244, 248, 246, 0.64)', 1.0]
+    ];
+  }
+
+  @Builder
+  private TopSpecularFilament() {
+    Row()
+      .width('60%')
+      .height(1.2)
+      .linearGradient({
+        angle: 90,
+        colors: [
+          ['rgba(255, 255, 255, 0.0)', 0.0],
+          [this.t().glassSpecularPeak, 0.5],
+          ['rgba(255, 255, 255, 0.0)', 1.0]
+        ]
+      })
+      .margin({ top: 1.0 })
+      .hitTestBehavior(HitTestMode.None)
+  }
+
+  @Builder
+  private BottomCausticFilament() {
+    Row()
+      .width('44%')
+      .height(1.0)
+      .linearGradient({
+        angle: 90,
+        colors: [
+          ['rgba(255, 255, 255, 0.0)', 0.0],
+          [this.t().glassCausticPeak, 0.5],
+          ['rgba(255, 255, 255, 0.0)', 1.0]
+        ]
+      })
+      .margin({ bottom: 1.0 })
+      .hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
-    Stack({ alignContent: Alignment.Top }) {
+    if (this.fastGlass) {
+      Column() {
+        this.content()
+      }
+      .width('100%')
+      .padding({ left: this.padH, right: this.padH, top: this.padV, bottom: this.padV })
+      .borderRadius(this.cardRadius)
+      .linearGradient({
+        angle: 152,
+        colors: this.fastGlassStops()
+      })
+      .border({
+        width: { top: 1.4, bottom: 1.0, left: 0.9, right: 0.9 },
+        color: {
+          top: this.t().glassRimTop,
+          bottom: this.t().glassRimBottom,
+          left: this.t().glassRimSide,
+          right: this.t().glassRimSide
+        }
+      })
+      .overlay(this.TopSpecularFilament(), { align: Alignment.Top })
+      .overlay(this.BottomCausticFilament(), { align: Alignment.Bottom })
+      .shadow({
+        radius: 14,
+        color: this.t().isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(22, 28, 25, 0.11)',
+        offsetX: 0,
+        offsetY: 5
+      })
+      .renderGroup(true)
+    } else {
       Column() {
         this.content()
       }
@@ -440,35 +524,29 @@ export struct LiquidGlassCard {
         brightness: glassBrightness(this.t()),
         color: this.isSheet ? this.t().glassSheetFill : this.t().glassClearFill
       })
+      .linearGradient({
+        angle: 152,
+        colors: glassLensStops(this.t())
+      })
+      .border({
+        width: { top: 1.4, bottom: 1.0, left: 0.9, right: 0.9 },
+        color: {
+          top: this.t().glassRimTop,
+          bottom: this.t().glassRimBottom,
+          left: this.t().glassRimSide,
+          right: this.t().glassRimSide
+        }
+      })
+      .overlay(this.TopSpecularFilament(), { align: Alignment.Top })
+      .overlay(this.BottomCausticFilament(), { align: Alignment.Bottom })
       .systemMaterial(this.getMaterial())
       .shadow({
-        radius: this.isSheet ? 40 : 28,
+        radius: this.isSheet ? 36 : 24,
         color: this.t().glassShadow,
         offsetX: 0,
-        offsetY: this.isSheet ? 14 : 10
+        offsetY: this.isSheet ? 12 : 9
       })
-      .onAreaChange((_oldVal: Area, newVal: Area) => {
-        const h = Number(newVal.height);
-        if (h > 4 && Math.abs(h - this.measuredHeight) > 0.5) {
-          this.measuredHeight = h;
-        }
-      })
-
-      if (this.measuredHeight > 0) {
-        Row() {
-          GlassOpticalRim({
-            themeMode: this.themeMode,
-            cornerRadius: this.cardRadius,
-            specularWidth: '60%',
-            causticWidth: '44%'
-          })
-        }
-        .width('100%')
-        .height(this.measuredHeight)
-        .hitTestBehavior(HitTestMode.None)
-      }
     }
-    .width('100%')
   }
 }
 

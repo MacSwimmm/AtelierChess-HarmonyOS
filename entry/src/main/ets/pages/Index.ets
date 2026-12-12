@@ -120,9 +120,10 @@ struct Index {
   @State private isPuzzleBusy: boolean = false;
   private puzzleTimer: number = -1;
 
-  // 首页双次级玻璃按钮按压状态
+  // 首页双次级玻璃按钮按压状态 + 海洋双棋子轻触拨动序号
   @State private local2pBtnPressed: boolean = false;
   @State private puzzleEntryBtnPressed: boolean = false;
+  @State private seaReactionSeq: number = 0;
 
   // 棋局核心状态
   private engine: ChessEngine = new ChessEngine();
@@ -996,16 +997,25 @@ struct Index {
     return sideColor === 'w' ? '白方 · Player 1' : '黑方 · Player 2';
   }
 
+  private isOverlayPageOpen(): boolean {
+    return this.showPuzzleBrowser || this.showSettingsPage;
+  }
+
+  private getBackdropVariant(): string {
+    return this.isOverlayPageOpen() ? 'game' : this.currentScreen;
+  }
+
   build() {
     Stack() {
-      // 全屏双主题沉浸舞台 + 「浮光跃金」GPU 光影氛围层
+      // 全应用唯一一套双主题沉浸海洋舞台 + 「浮光跃金」GPU 焦散光影层（子页直接复用，彻底消除重复渲染）
       CinematicBackdrop({
-        variant: this.currentScreen,
-        themeMode: this.themeMode
+        variant: this.getBackdropVariant(),
+        themeMode: this.themeMode,
+        reactionSeq: this.seaReactionSeq
       })
 
       LuminousCausticsLayer({
-        variant: this.currentScreen,
+        variant: this.getBackdropVariant(),
         themeMode: this.themeMode
       })
 
@@ -1015,6 +1025,7 @@ struct Index {
         }
         .width('100%')
         .height('100%')
+        .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
         .transition(
           TransitionEffect.OPACITY.animation({ duration: 300, curve: Curve.EaseInOut })
         )
@@ -1024,6 +1035,7 @@ struct Index {
         }
         .width('100%')
         .height('100%')
+        .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
         .transition(
           TransitionEffect.OPACITY
             .combine(TransitionEffect.scale({ x: 0.985, y: 0.985 }))
@@ -1197,9 +1209,16 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 24, right: 24, top: 2 })
 
-      Blank()
+      // 中央开放海域交互区（轻触可拨动海中 X 型交错双棋子并激起浮光水环）
+      Column()
+        .width('100%')
+        .layoutWeight(1)
+        .onClick(() => {
+          feedbackService.tap();
+          this.seaReactionSeq++;
+        })
 
-      // 底部悬浮控制群（漂浮在日光石灰华叶影之上，透过三层光学玻璃清晰折射石材与光影）
+      // 底部悬浮控制群（漂浮在丝绸海浪与浮光焦散之上，透过高透光学玻璃实时折射流金波光）
       Column({ space: 14 }) {
         // 1. 高透光学液态玻璃设置卡片
         LiquidGlassCard({
@@ -2207,16 +2226,6 @@ struct Index {
   @Builder
   SettingsPageView() {
     Stack({ alignContent: Alignment.TopStart }) {
-      CinematicBackdrop({
-        variant: 'game',
-        themeMode: this.themeMode
-      })
-
-      LuminousCausticsLayer({
-        variant: 'game',
-        themeMode: this.themeMode
-      })
-
       Scroll() {
         Column({ space: 12 }) {
           // 顶部导航：返回 + 标题
@@ -2362,7 +2371,7 @@ struct Index {
                   this.setTheme(idx === 0 ? 'light' : 'dark');
                 }
               })
-              Text(this.themeMode === 'light' ? '素影 · 日光石灰华建筑摄影与高透光学玻璃' : '影金 · 电影暗场与暖金流光')
+              Text(this.themeMode === 'light' ? '素影 · 晨海浮光跃金与高透光学玻璃' : '影金 · 深海月夜与暖金流光')
                 .fontSize(11.5)
                 .fontColor(this.t().inkMuted)
                 .width('100%')
@@ -2398,7 +2407,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.t().canvasBg)
     .transition(
       TransitionEffect.translate({ x: 48 })
         .combine(TransitionEffect.OPACITY)
@@ -2479,165 +2487,158 @@ struct Index {
   }
 
   // =========================================================================
-  // 精选战术残局画廊（12 道经典杀棋题，双主题高透液态玻璃卡片列表）
+  // 精选战术残局画廊（12 道经典杀棋题，复用根部舞台 + List 虚拟化 + fastGlass 120Hz 零卡顿）
   // =========================================================================
   @Builder
-  PuzzleBrowserView() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      CinematicBackdrop({
-        variant: 'game',
-        themeMode: this.themeMode
-      })
-
-      LuminousCausticsLayer({
-        variant: 'game',
-        themeMode: this.themeMode
-      })
-
-      Scroll() {
-        Column({ space: 12 }) {
-          Row({ space: 14 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Stack({ alignContent: Alignment.Center }) {
-                Text('←')
-                  .fontSize(18)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.t().inkPrimary)
-              }
-              .width(40)
-              .height(40)
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .backgroundEffect({
-                radius: glassBlurRadius(false, this.t().isDark),
-                saturation: glassSaturation(this.t()),
-                brightness: glassBrightness(this.t()),
-                color: this.puzzleBackPressed ? this.t().glassClearPressed : this.t().glassClearFill
-              })
-              .shadow({ radius: 18, color: this.t().glassShadow, offsetX: 0, offsetY: 6 })
-
-              GlassOpticalRim({
-                themeMode: this.themeMode,
-                cornerRadius: AtelierMetrics.PILL_RADIUS,
-                specularWidth: '58%',
-                causticWidth: '40%'
-              })
-            }
-            .width(40)
-            .height(40)
-            .scale({ x: this.puzzleBackPressed ? 0.90 : 1.0, y: this.puzzleBackPressed ? 0.90 : 1.0 })
-            .animation({
-              duration: this.puzzleBackPressed ? 90 : 360,
-              curve: this.puzzleBackPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
-            })
-            .onTouch((event: TouchEvent) => {
-              if (event.type === TouchType.Down) {
-                this.puzzleBackPressed = true;
-                feedbackService.tap();
-              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                this.puzzleBackPressed = false;
-              }
-            })
-            .onClick(() => {
-              this.showPuzzleBrowser = false;
-            })
-
-            Column({ space: 2 }) {
-              Text('TACTICAL PUZZLES')
-                .fontSize(10)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.t().accent)
-                .letterSpacing(2.0)
-              Text('残局研习')
-                .fontSize(22)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.t().inkPrimary)
-            }
-            .alignItems(HorizontalAlign.Start)
-
-            Blank()
-
-            Text(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${CHESS_PUZZLES.length}`)
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .borderRadius(AtelierMetrics.PILL_RADIUS)
-              .backgroundColor(this.t().accentSoftFill)
-          }
-          .width('100%')
-          .padding({ top: this.getTopSafeVp() + 8, bottom: 8 })
-
-          ForEach(CHESS_PUZZLES, (puzzle: ChessPuzzle, idx: number) => {
-            LiquidGlassCard({ themeMode: this.themeMode, cardRadius: 20, padH: 16, padV: 14 }) {
-              Row({ space: 14 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  Text(
-                    chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
-                      ? '✓'
-                      : puzzle.indexLabel
-                  )
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(
-                      chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
-                        ? this.t().accentTextOnFill
-                        : (this.t().isDark ? this.t().accent : this.t().accentDeep)
-                    )
-                }
-                .width(38)
-                .height(38)
-                .borderRadius(12)
-                .backgroundColor(
-                  chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
-                    ? this.t().accent
-                    : this.t().accentSoftFill
-                )
-
-                Column({ space: 3 }) {
-                  Row({ space: 8 }) {
-                    Text(puzzle.title)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.t().inkPrimary)
-                    Text(puzzle.difficulty === 1 ? '★' : (puzzle.difficulty === 2 ? '★★' : '★★★'))
-                      .fontSize(10.5)
-                      .fontColor(this.t().isDark ? '#F3CF74' : '#B8892E')
-                  }
-                  Text(puzzle.themeTag)
-                    .fontSize(11.5)
-                    .fontColor(this.t().inkMuted)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-
-                Text('→')
-                  .fontSize(16)
-                  .fontColor(this.t().isDark ? this.t().inkMuted : this.t().accent)
-              }
-              .width('100%')
-              .onClick(() => {
-                feedbackService.tap();
-                this.startPuzzle(idx);
-              })
-            }
-          }, (puzzle: ChessPuzzle) => `${this.themeMode}_${puzzle.id}_${this.statsSolvedPuzzlesCsv}`)
+  PuzzleListCard(puzzle: ChessPuzzle, idx: number, solved: boolean) {
+    LiquidGlassCard({ themeMode: this.themeMode, cardRadius: 20, padH: 16, padV: 14, fastGlass: true }) {
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Text(solved ? '✓' : puzzle.indexLabel)
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(
+              solved
+                ? this.t().accentTextOnFill
+                : (this.t().isDark ? this.t().accent : this.t().accentDeep)
+            )
         }
-        .width('100%')
-        .padding({ left: 20, right: 20, bottom: this.getBottomSafeVp() + 28 })
+        .width(38)
+        .height(38)
+        .borderRadius(12)
+        .backgroundColor(solved ? this.t().accent : this.t().accentSoftFill)
+
+        Column({ space: 3 }) {
+          Row({ space: 8 }) {
+            Text(puzzle.title)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+            Text(puzzle.difficulty === 1 ? '★' : (puzzle.difficulty === 2 ? '★★' : '★★★'))
+              .fontSize(10.5)
+              .fontColor(this.t().isDark ? '#F3CF74' : '#B8892E')
+          }
+          Text(puzzle.themeTag)
+            .fontSize(11.5)
+            .fontColor(this.t().inkMuted)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Text('→')
+          .fontSize(16)
+          .fontColor(this.t().isDark ? this.t().inkMuted : this.t().accent)
       }
       .width('100%')
-      .height('100%')
+      .onClick(() => {
+        feedbackService.tap();
+        this.startPuzzle(idx);
+      })
+    }
+  }
+
+  @Builder
+  PuzzleBrowserView() {
+    Column() {
+      // 固定顶部导航栏（保留独立实时液态玻璃返回按钮与通关计数胶囊）
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Text('←')
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.puzzleBackPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 14, color: this.t().glassShadow, offsetX: 0, offsetY: 5 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '58%',
+            causticWidth: '40%'
+          })
+        }
+        .width(40)
+        .height(40)
+        .scale({ x: this.puzzleBackPressed ? 0.90 : 1.0, y: this.puzzleBackPressed ? 0.90 : 1.0 })
+        .animation({
+          duration: this.puzzleBackPressed ? 90 : 360,
+          curve: this.puzzleBackPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.puzzleBackPressed = true;
+            feedbackService.tap();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.puzzleBackPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.showPuzzleBrowser = false;
+        })
+
+        Column({ space: 2 }) {
+          Text('TACTICAL PUZZLES')
+            .fontSize(10)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.t().accent)
+            .letterSpacing(2.0)
+          Text('残局研习')
+            .fontSize(22)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.t().inkPrimary)
+        }
+        .alignItems(HorizontalAlign.Start)
+
+        Blank()
+
+        Text(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${CHESS_PUZZLES.length}`)
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundColor(this.t().accentSoftFill)
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: this.getTopSafeVp() + 8, bottom: 10 })
+
+      // 虚拟化 List 列表 + fastGlass 硬件合批玻璃卡片（仅挂载可视项与 2 个缓冲项）
+      List({ space: 12 }) {
+        ForEach(CHESS_PUZZLES, (puzzle: ChessPuzzle, idx: number) => {
+          ListItem() {
+            this.PuzzleListCard(
+              puzzle,
+              idx,
+              chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
+            )
+          }
+        }, (puzzle: ChessPuzzle) => `${this.themeMode}_${puzzle.id}_${chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv) ? '1' : '0'}`)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .cachedCount(2)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
-      .align(Alignment.Top)
+      .contentStartOffset(4)
+      .contentEndOffset(this.getBottomSafeVp() + 28)
+      .padding({ left: 20, right: 20 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.t().canvasBg)
     .transition(
       TransitionEffect.translate({ x: 48 })
         .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 300, curve: curves.springMotion(0.4, 0.86) })
+        .animation({ duration: 280, curve: curves.springMotion(0.4, 0.86) })
     )
   }
 

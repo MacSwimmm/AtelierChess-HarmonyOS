@@ -12,6 +12,7 @@ const LOG_TAG = 'StockfishService';
 export interface EngineAnalysisResult {
   bestMoveUci: string;
   evalLabel: string;
+  evalWhiteCp: number; // 白方视角厘兵评分（正值白优，负值黑优，±10000 代表必杀）
   evalWhiteAdvantageRatio: number; // 0.0 (黑方必胜) ~ 0.5 (均势) ~ 1.0 (白方必胜)
   depth: number;
   ok: boolean;
@@ -72,6 +73,7 @@ class StockfishServiceImpl {
       return {
         bestMoveUci: '',
         evalLabel: '0.0',
+        evalWhiteCp: 0,
         evalWhiteAdvantageRatio: 0.5,
         depth: 0,
         ok: false,
@@ -89,6 +91,7 @@ class StockfishServiceImpl {
       return {
         bestMoveUci: '',
         evalLabel: '0.0',
+        evalWhiteCp: 0,
         evalWhiteAdvantageRatio: 0.5,
         depth: 0,
         ok: false,
@@ -102,6 +105,7 @@ class StockfishServiceImpl {
       return {
         bestMoveUci: '',
         evalLabel: '0.0',
+        evalWhiteCp: 0,
         evalWhiteAdvantageRatio: 0.5,
         depth: raw.depth,
         ok: false,
@@ -111,10 +115,12 @@ class StockfishServiceImpl {
 
     let label = '0.0';
     let ratio = 0.5;
+    let whiteCp = raw.evalCp;
     if (raw.isMate) {
       const sign = raw.mateIn >= 0 ? '+' : '-';
       label = `${sign}M${Math.abs(raw.mateIn)}`;
       ratio = raw.mateIn >= 0 ? 0.96 : 0.04;
+      whiteCp = raw.mateIn >= 0 ? 10000 : -10000;
     } else {
       const pawns = raw.evalCp / 100.0;
       const sign = pawns > 0.05 ? '+' : '';
@@ -127,6 +133,7 @@ class StockfishServiceImpl {
     return {
       bestMoveUci: raw.bestMove,
       evalLabel: label,
+      evalWhiteCp: whiteCp,
       evalWhiteAdvantageRatio: ratio,
       depth: raw.depth,
       ok: true,

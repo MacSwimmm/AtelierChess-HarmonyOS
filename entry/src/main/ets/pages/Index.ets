@@ -65,6 +65,12 @@ interface PromotionChoice {
   glyphBlack: string;
 }
 
+interface PlyEvalRecord {
+  ply: number;
+  whiteCp: number;
+  whiteRatio: number;
+}
+
 const PROMOTION_CHOICES: PromotionChoice[] = [
   { kind: 'q', zhLabel: '后', enCode: 'Q', glyphWhite: '♕', glyphBlack: '♛' },
   { kind: 'r', zhLabel: '车', enCode: 'R', glyphWhite: '♖', glyphBlack: '♜' },
@@ -146,13 +152,24 @@ struct Index {
     whiteAdvantage: 0
   };
 
-  // Stockfish 引擎异步状态
+  // Stockfish 引擎异步状态 + 态势透视 / 恶手刹停 / 整局胜势曲线
   @State private isAiThinking: boolean = false;
   @State private isHintLoading: boolean = false;
   @State private evalLabel: string = '0.0';
   @State private evalWhiteRatio: number = 0.5;
   @State private evalDepth: number = 0;
+  @State private tacticalSightEnabled: boolean = false;
+  @State private sightBtnPressed: boolean = false;
+  @State private coachBannerKind: string = ''; // '' | 'blunder' | 'brilliant'
+  @State private coachBannerText: string = '';
+  @State private turningPointPly: number = -1;
+  @State private turningPointSwingLabel: string = '';
   private searchToken: number = 0;
+  private lastHumanEvalCp: number = 0;
+  private coachAutoHideTimer: number = -1;
+  private plyEvalRecords: PlyEvalRecord[] = [];
+  private sparklineSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private sparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
 
   // 液态玻璃浮层与按压反馈状态
   @State private pendingPromotionMoves: ChessMove[] = [];
@@ -190,6 +207,194 @@ struct Index {
   aboutToDisappear(): void {
     this.stopClock();
     this.clearPuzzleTimer();
+    this.clearCoachTimer();
+  }
+
+  private clearCoachTimer(): void {
+    if (this.coachAutoHideTimer !== -1) {
+      clearTimeout(this.coachAutoHideTimer);
+      this.coachAutoHideTimer = -1;
+    }
+  }
+
+  private dismissCoachBanner(): void {
+    this.clearCoachTimer();
+    this.coachBannerKind = '';
+    this.coachBannerText = '';
+  }
+
+  private resetCoachAndEvalCurve(): void {
+    this.dismissCoachBanner();
+    this.lastHumanEvalCp = 0;
+    this.plyEvalRecords = [{ ply: 0, whiteCp: 0, whiteRatio: 0.5 }];
+    this.turningPointPly = -1;
+    this.turningPointSwingLabel = '';
+  }
+
+  private recordPlyEvalAndCheckCoach(ply: number, whiteCp: number, whiteRatio: number): void {
+    // 截断因悔棋失效的后续评估记录，并追加当前半步评估
+    this.plyEvalRecords = this.plyEvalRecords.filter((rec: PlyEvalRecord) => rec.ply < ply);
+    this.plyEvalRecords.push({ ply: ply, whiteCp: whiteCp, whiteRatio: whiteRatio });
+
+    // 实时重算整局最大转折点（相邻两次评估波动绝对值最大的半步）
+    let maxSwing = 0;
+    let bestPly = -1;
+    let bestSignedSwing = 0;
+    for (let i = 1; i < this.plyEvalRecords.length; i++) {
+      const prev = this.plyEvalRecords[i - 1];
+      const curr = this.plyEvalRecords[i];
+      const clampedPrev = Math.max(-1000, Math.min(1000, prev.whiteCp));
+      const clampedCurr = Math.max(-1000, Math.min(1000, curr.whiteCp));
+      const swing = Math.abs(clampedCurr - clampedPrev);
+      if (swing > maxSwing) {
+        maxSwing = swing;
+        bestPly = curr.ply;
+        bestSignedSwing = clampedCurr - clampedPrev;
+      }
+    }
+    if (bestPly > 0 && maxSwing >= 120) {
+      this.turningPointPly = bestPly;
+      const sign = bestSignedSwing >= 0 ? '+' : '-';
+      this.turningPointSwingLabel = `${sign}${(Math.abs(bestSignedSwing) / 100.0).toFixed(1)}`;
+    }
+
+    // 恶手刹停（Blunder Brake）与妙手定格判定
+    const humanSign = this.humanColor === 'w' ? 1 : -1;
+    const currHumanCp = whiteCp * humanSign;
+    const prevHumanCp = this.lastHumanEvalCp;
+    const dropCp = prevHumanCp - currHumanCp;
+    this.lastHumanEvalCp = currHumanCp;
+
+    if (ply < 2 || Math.abs(prevHumanCp) >= 1200) {
+      return;
+    }
+
+    if (dropCp >= 220) {
+      this.clearCoachTimer();
+      this.coachBannerKind = 'blunder';
+      if (currHumanCp <= -9000) {
+        this.coachBannerText = '漏着 · 陷入杀网';
+      } else {
+        const dropStr = Math.min(9.9, dropCp / 100.0).toFixed(1);
+        this.coachBannerText = `漏着 (-${dropStr})`;
+      }
+      feedbackService.tap();
+    } else if (dropCp <= -180) {
+      this.clearCoachTimer();
+      this.coachBannerKind = 'brilliant';
+      const gainStr = Math.min(9.9, Math.abs(dropCp) / 100.0).toFixed(1);
+      this.coachBannerText = `✦ 妙手 (+${gainStr}) · 精准抓住战机`;
+      this.coachAutoHideTimer = setTimeout(() => {
+        if (this.coachBannerKind === 'brilliant') {
+          this.coachBannerKind = '';
+          this.coachBannerText = '';
+        }
+      }, 3400);
+    }
+  }
+
+  /**
+   * 恶手刹停一键「一念重走」或「看正解」
+   */
+  private handleBlunderRetry(showBestMove: boolean): void {
+    this.dismissCoachBanner();
+    this.handleUndo();
+    if (showBestMove && !this.isMatchEnded()) {
+      setTimeout(() => {
+        this.requestHint();
+      }, 80);
+    }
+  }
+
+  /**
+   * 终局卡内绘制整局胜势曲线（标注白黑胜率走向与最大转折手）
+   */
+  private drawEvalSparkline(): void {
+    const w = this.sparklineCtx.width;
+    const h = this.sparklineCtx.height;
+    if (w <= 0 || h <= 0 || this.plyEvalRecords.length < 2) {
+      return;
+    }
+    const ctx = this.sparklineCtx;
+    ctx.clearRect(0, 0, w, h);
+
+    const padX = 8;
+    const padY = 8;
+    const plotW = Math.max(1, w - padX * 2);
+    const plotH = Math.max(1, h - padY * 2);
+    const midY = padY + plotH / 2;
+    const isDark = this.t().isDark;
+
+    // 均势虚线（50%）
+    ctx.save();
+    ctx.strokeStyle = isDark ? 'rgba(243, 239, 232, 0.16)' : 'rgba(29, 34, 31, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padX, midY);
+    ctx.lineTo(w - padX, midY);
+    ctx.stroke();
+    ctx.restore();
+
+    const n = this.plyEvalRecords.length;
+    const getX = (idx: number): number => padX + (idx / Math.max(1, n - 1)) * plotW;
+    const getY = (ratio: number): number => padY + (1.0 - Math.max(0.04, Math.min(0.96, ratio))) * plotH;
+
+    // 曲线下方柔和渐层填充
+    ctx.beginPath();
+    ctx.moveTo(getX(0), h - padY);
+    for (let i = 0; i < n; i++) {
+      ctx.lineTo(getX(i), getY(this.plyEvalRecords[i].whiteRatio));
+    }
+    ctx.lineTo(getX(n - 1), h - padY);
+    ctx.closePath();
+
+    const fillGrad = ctx.createLinearGradient(0, padY, 0, h - padY);
+    fillGrad.addColorStop(0.0, isDark ? 'rgba(228, 192, 99, 0.34)' : 'rgba(35, 89, 76, 0.28)');
+    fillGrad.addColorStop(1.0, isDark ? 'rgba(228, 192, 99, 0.02)' : 'rgba(35, 89, 76, 0.02)');
+    ctx.fillStyle = fillGrad;
+    ctx.fill();
+
+    // 胜势主折线
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const px = getX(i);
+      const py = getY(this.plyEvalRecords[i].whiteRatio);
+      if (i === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.strokeStyle = this.t().accent;
+    ctx.lineWidth = 2.0;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // 标注整局最大转折点圆环
+    if (this.turningPointPly > 0) {
+      let tpIdx = -1;
+      for (let i = 0; i < n; i++) {
+        if (this.plyEvalRecords[i].ply === this.turningPointPly) {
+          tpIdx = i;
+          break;
+        }
+      }
+      if (tpIdx >= 0) {
+        const tx = getX(tpIdx);
+        const ty = getY(this.plyEvalRecords[tpIdx].whiteRatio);
+        ctx.beginPath();
+        ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? 'rgba(255, 107, 107, 0.28)' : 'rgba(197, 70, 62, 0.24)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(tx, ty, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = this.t().checkStamp;
+        ctx.fill();
+      }
+    }
   }
 
   private getTimeControl(): TimeControlPreset {
@@ -336,6 +541,7 @@ struct Index {
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
+    this.dismissCoachBanner();
     this.pendingPromotionMoves = [];
     this.showPuzzleBrowser = false;
     this.showSettingsSheet = false;
@@ -507,6 +713,7 @@ struct Index {
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
+    this.dismissCoachBanner();
     this.pendingPromotionMoves = [];
     if (!keepSettingsOpen) {
       this.showSettingsSheet = false;
@@ -518,6 +725,7 @@ struct Index {
     this.evalLabel = '0.0';
     this.evalWhiteRatio = 0.5;
     this.evalDepth = 0;
+    this.resetCoachAndEvalCurve();
     this.currentOpening = undefined;
     this.replayPly = -1;
     this.timeoutLoser = undefined;
@@ -618,6 +826,7 @@ struct Index {
 
   private executePlayerMove(move: ChessMove): void {
     const movedColor = move.piece.color;
+    this.dismissCoachBanner();
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
@@ -712,6 +921,7 @@ struct Index {
         this.evalLabel = res.evalLabel;
         this.evalWhiteRatio = res.evalWhiteAdvantageRatio;
         this.evalDepth = res.depth;
+        this.recordPlyEvalAndCheckCoach(this.moveHistory.length, res.evalWhiteCp, res.evalWhiteAdvantageRatio);
 
         const legalMove = this.engine.findLegalMoveByUci(res.bestMoveUci);
         if (legalMove) {
@@ -768,6 +978,7 @@ struct Index {
     this.selectedSquare = undefined;
     this.legalTargets = [];
     this.hintMove = undefined;
+    this.dismissCoachBanner();
     this.pendingPromotionMoves = [];
     this.showResultSheet = false;
     this.moveAnimSeq = 0;
@@ -1522,6 +1733,68 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 8, right: 8 })
 
+        // 态势透视镜开关（◎）：实时显示 64 格火力场、悬子红框预警与落点安危预判
+        Stack({ alignContent: Alignment.Center }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Text('◎')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(
+                this.tacticalSightEnabled
+                  ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                  : this.t().inkPrimary
+              )
+          }
+          .width(34)
+          .height(34)
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.tacticalSightEnabled
+              ? this.t().accentSoftFill
+              : (this.sightBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill)
+          })
+          .border({
+            width: this.tacticalSightEnabled ? 1.0 : 0,
+            color: this.tacticalSightEnabled ? this.t().accentSoftBorder : Color.Transparent
+          })
+          .shadow({
+            radius: this.tacticalSightEnabled ? 16 : 14,
+            color: this.tacticalSightEnabled ? this.t().accentGlow : this.t().glassShadow,
+            offsetX: 0,
+            offsetY: 5
+          })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '54%',
+            causticWidth: '38%'
+          })
+        }
+        .width(34)
+        .height(34)
+        .margin({ right: 6 })
+        .scale({ x: this.sightBtnPressed ? 0.90 : 1.0, y: this.sightBtnPressed ? 0.90 : 1.0 })
+        .animation({
+          duration: this.sightBtnPressed ? 90 : 360,
+          curve: this.sightBtnPressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.sightBtnPressed = true;
+            feedbackService.tap();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.sightBtnPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.tacticalSightEnabled = !this.tacticalSightEnabled;
+          this.boardVersion++;
+        })
+
         Stack({ alignContent: Alignment.Center }) {
           Row({ space: 4 }) {
             Text(
@@ -1554,7 +1827,7 @@ struct Index {
             causticWidth: '42%'
           })
         }
-        .width(64)
+        .width(58)
         .height(34)
       }
       .width('100%')
@@ -1585,10 +1858,11 @@ struct Index {
         Row().height(8)
       }
 
-      // 4. 悬空圆角双主题棋盘
+      // 4. 悬空圆角双主题棋盘（支持态势透视光学层）
       ChessBoardCanvas({
         boardVersion: this.boardVersion,
         moveAnimSeq: this.moveAnimSeq,
+        tacticalSightEnabled: this.tacticalSightEnabled,
         themeMode: this.themeMode,
         boardSize: this.boardSizeVp,
         boardFlipped: this.boardFlipped,
@@ -1611,7 +1885,7 @@ struct Index {
       // 5. 下方棋手信息条（与上方棋手信息条对称紧贴棋盘）
       this.PlayerQuietRow(false)
 
-      // 6. 横向 SAN 记谱流（支持点选任意着法进入复盘）/ 残局战术提示胶囊
+      // 6. 横向 SAN 记谱流 / 恶手刹停「一念重走」交互条 / 残局战术提示胶囊
       Stack({ alignContent: Alignment.Center }) {
         Row() {
           if (this.gameMode === 'puzzle') {
@@ -1629,11 +1903,68 @@ struct Index {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .textAlign(TextAlign.Center)
+          } else if (this.gameMode === 'ai' && this.replayPly < 0 && this.coachBannerKind === 'blunder') {
+            Row({ space: 6 }) {
+              Row()
+                .width(6)
+                .height(6)
+                .borderRadius(999)
+                .backgroundColor(this.t().checkStamp)
+
+              Text(this.coachBannerText)
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().checkStamp)
+                .maxLines(1)
+                .layoutWeight(1)
+
+              Text('↶ 重走')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().inkPrimary)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(AtelierMetrics.PILL_RADIUS)
+                .backgroundColor(this.t().segmentTrackBg)
+                .onClick(() => {
+                  feedbackService.tap();
+                  this.handleBlunderRetry(false);
+                })
+
+              Text('✦ 正解')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(AtelierMetrics.PILL_RADIUS)
+                .backgroundColor(this.t().accentSoftFill)
+                .onClick(() => {
+                  feedbackService.tap();
+                  this.handleBlunderRetry(true);
+                })
+
+              Text('✕')
+                .fontSize(11)
+                .fontColor(this.t().inkMuted)
+                .padding({ left: 4, right: 2 })
+                .onClick(() => {
+                  this.dismissCoachBanner();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          } else if (this.gameMode === 'ai' && this.replayPly < 0 && this.coachBannerKind === 'brilliant') {
+            Text(this.coachBannerText)
+              .fontSize(12)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
+              .maxLines(1)
+              .width('100%')
+              .textAlign(TextAlign.Center)
           } else if (this.moveHistory.length === 0) {
-            Text('轻触棋子开始对弈 · 落子后可点选棋谱复盘')
+            Text(this.tacticalSightEnabled ? '态势透视已开启 · 悬子红框 · 落点安危环' : '轻触棋子开始对弈 · 点右上 ◎ 开启态势透视')
               .fontSize(11)
-              .fontColor(this.t().inkSubtle)
-              .letterSpacing(0.8)
+              .fontColor(this.tacticalSightEnabled ? (this.t().isDark ? this.t().accent : this.t().accentDeep) : this.t().inkSubtle)
+              .letterSpacing(0.6)
               .width('100%')
               .textAlign(TextAlign.Center)
           } else {
@@ -2151,7 +2482,33 @@ struct Index {
             Text(`${this.getGameOverSubtitle()}  ·  共 ${this.moveHistory.length} 步`)
               .fontSize(12)
               .fontColor(this.t().inkMuted)
-              .margin({ bottom: 8 })
+              .margin({ bottom: 4 })
+
+            // 人机终局专属：整局胜势曲线 + 最大转折手标记
+            if (this.gameMode === 'ai' && this.plyEvalRecords.length >= 3) {
+              Column({ space: 6 }) {
+                Canvas(this.sparklineCtx)
+                  .width('100%')
+                  .height(62)
+                  .borderRadius(12)
+                  .backgroundColor(this.t().segmentTrackBg)
+                  .onReady(() => {
+                    this.drawEvalSparkline();
+                  })
+                  .onAreaChange(() => {
+                    this.drawEvalSparkline();
+                  })
+
+                if (this.turningPointPly > 0) {
+                  Text(`胜势走势 · 最大转折 第 ${Math.ceil(this.turningPointPly / 2)} 回合 (${this.turningPointSwingLabel})`)
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.t().inkMuted)
+                }
+              }
+              .width('100%')
+              .margin({ bottom: 4 })
+            }
 
             if (this.gameMode === 'puzzle') {
               CinematicGoldButton({
@@ -2184,7 +2541,18 @@ struct Index {
                 }
               })
 
-              if (this.moveHistory.length > 0) {
+              if (this.gameMode === 'ai' && this.turningPointPly > 0) {
+                SpringPillButton({
+                  label: `⚡ 定位最大转折手（第 ${Math.ceil(this.turningPointPly / 2)} 回合）`,
+                  styleVariant: 'subtle',
+                  btnHeight: 44,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.enterReplayAt(this.turningPointPly);
+                  }
+                })
+              } else if (this.moveHistory.length > 0) {
                 SpringPillButton({
                   label: '复盘本局棋谱',
                   styleVariant: 'subtle',

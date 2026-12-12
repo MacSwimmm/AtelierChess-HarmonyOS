@@ -505,7 +505,7 @@ export struct CinematicBackdrop {
         .scale({ x: this.ripple2Scale, y: this.ripple2Scale })
         .opacity(this.ripple2Opacity)
 
-      // 棋子 A（后景左上向右下修长小角度斜摆，构成优雅收窄的 X 「\」臂）：白玉鎏金王后
+      // 棋子 A（后景左上向右下斜摆，构成舒展平衡的 X 「\」臂）：白玉鎏金王后
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.queenCtx)
           .width(268)
@@ -514,7 +514,7 @@ export struct CinematicBackdrop {
             x: this.queenFloat ? 9 : -9,
             y: this.queenFloat ? -16 : 16
           })
-          .rotate({ angle: this.queenFloat ? -17.5 : -23.5 })
+          .rotate({ angle: this.queenFloat ? -25.0 : -31.0 })
           .scale({
             x: this.queenFloat ? 1.028 : 0.982,
             y: this.queenFloat ? 1.028 : 0.982
@@ -530,12 +530,12 @@ export struct CinematicBackdrop {
             this.drawSculptedQueen();
           })
       }
-      .translate({ x: this.queenLaunchX - 14, y: this.queenLaunchY - 4 })
+      .translate({ x: this.queenLaunchX - 22, y: this.queenLaunchY - 6 })
       .rotate({ angle: this.queenLaunchRot })
       .scale({ x: this.queenLaunchScale, y: this.queenLaunchScale })
       .opacity(this.queenOpacity)
 
-      // 棋子 B（前景右上向左下修长小角度斜摆，构成优雅收窄的 X 「/」臂）：黑曜鎏金骑士
+      // 棋子 B（前景右上向左下斜摆，构成舒展平衡的 X 「/」臂）：黑曜鎏金骑士
       Stack({ alignContent: Alignment.Center }) {
         Canvas(this.knightCtx)
           .width(268)
@@ -544,7 +544,7 @@ export struct CinematicBackdrop {
             x: this.knightFloat ? -10 : 10,
             y: this.knightFloat ? 15 : -15
           })
-          .rotate({ angle: this.knightFloat ? 23.5 : 17.5 })
+          .rotate({ angle: this.knightFloat ? 31.0 : 25.0 })
           .scale({
             x: this.knightFloat ? 0.985 : 1.032,
             y: this.knightFloat ? 0.985 : 1.032
@@ -560,7 +560,7 @@ export struct CinematicBackdrop {
             this.drawSculptedKnight();
           })
       }
-      .translate({ x: this.knightLaunchX + 14, y: this.knightLaunchY + 6 })
+      .translate({ x: this.knightLaunchX + 22, y: this.knightLaunchY + 8 })
       .rotate({ angle: this.knightLaunchRot })
       .scale({ x: this.knightLaunchScale, y: this.knightLaunchScale })
       .opacity(this.knightOpacity)

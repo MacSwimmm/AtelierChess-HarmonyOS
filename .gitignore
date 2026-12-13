@@ -13,3 +13,12 @@
 **/.test
 /.appanalyzer
 *.log
+/.sign
+.sign/
+*.p12
+*.cer
+*.p7b
+*.csr
+*.jks
+*.keystore
+

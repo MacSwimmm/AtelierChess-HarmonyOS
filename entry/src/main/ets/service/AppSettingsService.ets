@@ -50,11 +50,14 @@ class AppSettingsService {
   }
 
   init(context: common.UIAbilityContext): void {
+    this.appContext = context.getApplicationContext();
     if (this.initialized) {
+      if (this.getThemePreference() === 'system') {
+        this.onSystemColorModeChanged(context.config.colorMode);
+      }
       return;
     }
     this.initialized = true;
-    this.appContext = context.getApplicationContext();
     this.systemIsDark = context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
 
     // 同步读取 Preferences，保证首帧即渲染用户保存的主题、棋力与皮肤，无闪烁
@@ -65,9 +68,15 @@ class AppSettingsService {
     } catch (syncErr) {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'sync load settings fallback: %{public}s', JSON.stringify(syncErr));
       this.writeDefaultsToAppStorage();
-      preferences.getPreferences(context, STORE_NAME).then((store: preferences.Preferences) => {
+      preferences.getPreferences(context, { name: STORE_NAME }).then((store: preferences.Preferences) => {
         this.prefStore = store;
         this.hydrateFromStore(store);
+        const pref = this.getThemePreference();
+        this.applyAppColorMode(pref);
+        if (this.statusBarUpdater) {
+          const eff = this.getEffectiveThemeMode();
+          this.statusBarUpdater(eff === 'dark' ? '#F3EFE8' : '#1D221F');
+        }
       }).catch((err: Error) => {
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'async load settings failed: %{public}s', err.message);
       });
@@ -179,21 +188,23 @@ class AppSettingsService {
   }
 
   /**
-   * 响应 EntryAbility.onConfigurationUpdate：系统切换深色/浅色时自动更新有效主题与状态栏
+   * 响应 EntryAbility.onConfigurationUpdate：仅当用户偏好为「跟随系统」时同步 systemIsDark，
+   * 避免应用主动 setColorMode(DARK/LIGHT) 后回调覆盖真实的系统深浅色记录。
    */
   onSystemColorModeChanged(colorMode: ConfigurationConstant.ColorMode | undefined): void {
     if (colorMode === undefined || colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET) {
       return;
     }
+    const pref = this.getThemePreference();
+    if (pref !== 'system') {
+      return;
+    }
     const nextSystemDark = colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     this.systemIsDark = nextSystemDark;
-    const pref = this.getThemePreference();
-    if (pref === 'system') {
-      const effective: ThemeMode = nextSystemDark ? 'dark' : 'light';
-      AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, effective);
-      if (this.statusBarUpdater) {
-        this.statusBarUpdater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
-      }
+    const effective: ThemeMode = nextSystemDark ? 'dark' : 'light';
+    AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, effective);
+    if (this.statusBarUpdater) {
+      this.statusBarUpdater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
     }
   }
 

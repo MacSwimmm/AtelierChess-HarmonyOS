@@ -144,7 +144,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1620,
     playerColor: 'w',
-    fen: '5r1k/4N1pp/8/5Q2/8/4R3/5PPP/6K1 w - - 0 1',
+    fen: 'r4r1k/4N1pp/8/5Q2/8/4R3/5PPP/6K1 w - - 0 1',
     solutionUci: ['f5h7', 'h8h7', 'e3h3'],
     hintText: '先弃后 Qxh7+ 诱王出角，再用白车平移 h3 完成经典封杀！'
   },
@@ -395,9 +395,9 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 3,
     rating: 1820,
     playerColor: 'w',
-    fen: '6rk/6pp/8/8/8/2B5/Q4PPP/3R2K1 w - - 0 1',
-    solutionUci: ['c3g7', 'g8g7', 'd1d8', 'g7g8', 'd8g8'],
-    hintText: '先弃象 Bxg7+ 迫使黑车吃象暴露底线，再用白车 Rd8+ 配合白后追杀到底！'
+    fen: '6rk/6pp/2b5/8/8/2B5/1Q3PPP/3R2K1 w - - 0 1',
+    solutionUci: ['c3g7', 'g8g7', 'd1d8', 'c6e8', 'd8e8'],
+    hintText: '白后 b2 遥护 g7！先弃象 Bxg7+ 迫使黑车吃象被绝对牵制，再由白车 Rd8+ 追杀底线！'
   },
   {
     id: 'p28_rook_battery_e8',
@@ -421,9 +421,9 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1440,
     playerColor: 'b',
-    fen: '6k1/5ppp/8/8/8/8/3qrPPP/2R3K1 b - - 0 1',
-    solutionUci: ['d2e1', 'c1e1', 'e2e1'],
-    hintText: '黑后强行突入 e1 吸引白车吃后，黑车紧随其后完成底线绝杀！'
+    fen: '4r1k1/5ppp/8/8/8/8/N3qPPP/2R3K1 b - - 0 1',
+    solutionUci: ['e2e1', 'c1e1', 'e8e1'],
+    hintText: '黑后强行突入 e1 吸引白车吃后，e 线后方黑车紧随其后完成底线绝杀！'
   },
   {
     id: 'p30_black_smothered_m2',
@@ -447,7 +447,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 3,
     rating: 1760,
     playerColor: 'b',
-    fen: '6k1/5ppp/8/8/5qp1/4r3/4n1NP/5R1K b - - 0 1',
+    fen: '6k1/5ppp/8/8/5qp1/4r3/4n1NP/R4R1K b - - 0 1',
     solutionUci: ['f4h2', 'h1h2', 'e3h3'],
     hintText: '先弃后 Qxh2+ 把白王拽出角落，黑车平移 h3 在 g4 兵保护下完成绝杀！'
   },
@@ -460,9 +460,9 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 3,
     rating: 1790,
     playerColor: 'w',
-    fen: '3r2k1/5ppp/8/8/8/1Q6/4RPPP/6K1 w - - 0 1',
+    fen: '3r2k1/5ppp/8/6N1/8/1Q6/4RPPP/6K1 w - - 0 1',
     solutionUci: ['e2e8', 'd8e8', 'b3f7', 'g8h8', 'f7e8'],
-    hintText: '先弃车 Re8+ 把黑车引到 e8，再由白后 Qxf7+ 追击并吃掉无根黑车绝杀！'
+    hintText: '先弃车 Re8+ 把黑车引到 e8，再由白后在 g5 骑士掩护下 Qxf7+ 追击并吃掉黑车绝杀！'
   },
   {
     id: 'p33_cfile_queen_sac_m2',
@@ -540,7 +540,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 1,
     rating: 1160,
     playerColor: 'w',
-    fen: 'r3k3/pp3ppp/4q3/1N6/8/8/PPP2PPP/6K1 w - - 0 1',
+    fen: 'r3k3/pp3ppp/4q3/1N6/8/8/PPP2PPP/R2Q2K1 w - - 0 1',
     solutionUci: ['b5c7', 'e8e7', 'c7e6'],
     hintText: '白马跃上 c7，一举同时威胁黑王、黑后与黑车，稳稳白吃黑后！'
   },
@@ -698,9 +698,9 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1380,
     playerColor: 'w',
-    fen: '6k1/5ppp/4n3/8/4Q3/1B6/5PPP/6K1 w - - 0 1',
-    solutionUci: ['e4e6'],
-    hintText: '注意白象 b3 已把 f7 兵绝对牵制在黑王前！别动象，直接用白后白吃 e6 黑马！'
+    fen: '6k1/5pp1/6np/8/6Q1/1B6/5PPP/6K1 w - - 0 1',
+    solutionUci: ['g4g6'],
+    hintText: '注意白象 b3 已把 f7 兵绝对牵制在黑王前！别动象，直接用白后白吃 g6 黑马！'
   },
 
   // ===================== 51–55：高级弃子、诱离与吸引战术 =====================
@@ -713,7 +713,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1580,
     playerColor: 'w',
-    fen: '3r2k1/5ppp/8/8/3q4/2Q5/5PPP/4R1K1 w - - 0 1',
+    fen: '3r2k1/5ppp/8/8/3q4/2Q4P/5PP1/4R1K1 w - - 0 1',
     solutionUci: ['e1e8', 'd8e8', 'c3d4'],
     hintText: '黑车 d8 既要守底线又要保黑后！先用白车 Re8+ 诱离黑车，再白吃黑后！'
   },
@@ -726,7 +726,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1600,
     playerColor: 'b',
-    fen: '4r1k1/5ppp/2q5/3Q4/8/8/5PPP/3R2K1 b - - 0 1',
+    fen: '4r1k1/5pp1/2q4p/3Q4/8/8/5PPP/3R2K1 b - - 0 1',
     solutionUci: ['e8e1', 'd1e1', 'c6d5'],
     hintText: '白车 d1 负担过重！黑车强插 Re1+ 迫使白车离岗，黑后顺手吃掉白后！'
   },
@@ -765,9 +765,9 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 3,
     rating: 1860,
     playerColor: 'w',
-    fen: 'r2q1rk1/5ppp/8/8/8/3Q4/3R1PPP/3R2K1 w - - 0 1',
-    solutionUci: ['d3d8', 'a8d8', 'd2d8', 'f8d8', 'd1d8'],
-    hintText: '面对黑方重兵守底线，白方后车三连击沿 d 线倾泻火力：先弃后 Qxd8！'
+    fen: 'r5k1/2q2ppp/8/8/8/3Q4/3R1PPP/3R2K1 w - - 0 1',
+    solutionUci: ['d3d8', 'a8d8', 'd2d8', 'c7d8', 'd1d8'],
+    hintText: '面对黑方双子守底线，白方后车三连击沿 d 线倾泻火力：先弃后 Qd8+！'
   },
 
   // ===================== 56–60：残局精粹战术 =====================

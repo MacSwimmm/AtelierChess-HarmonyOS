@@ -116,8 +116,10 @@ export class ChessEngine {
 
     const epStr = parts[3] ?? '-';
     this.enPassantTarget = epStr === '-' ? undefined : algebraicToSquare(epStr);
-    this.halfMoveClock = parts[4] ? Number(parts[4]) : 0;
-    this.fullMoveNumber = parts[5] ? Number(parts[5]) : 1;
+    const parsedHalf = parts[4] ? Number(parts[4]) : 0;
+    const parsedFull = parts[5] ? Number(parts[5]) : 1;
+    this.halfMoveClock = Number.isFinite(parsedHalf) && parsedHalf >= 0 ? Math.floor(parsedHalf) : 0;
+    this.fullMoveNumber = Number.isFinite(parsedFull) && parsedFull >= 1 ? Math.floor(parsedFull) : 1;
 
     this.undoStack = [];
     this.history = [];
@@ -858,12 +860,12 @@ export class ChessEngine {
     const prevCount = this.positionCounts.get(newKey) ?? 0;
     this.positionCounts.set(newKey, prevCount + 1);
 
-    // 补充将军 / 将杀记谱后缀
+    // 补充将军 / 将杀记谱后缀（即使同时触发 50 步或三次重复判和，将军记号 '+' 仍应保留）
     const status = this.getGameStatus();
     let suffix = '';
     if (status === 'checkmate') {
       suffix = '#';
-    } else if (status === 'check') {
+    } else if (status === 'check' || this.isInCheck(this.turn)) {
       suffix = '+';
     }
 

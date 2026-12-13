@@ -55,6 +55,14 @@ export function getTodayDateKey(nowMs?: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/**
+ * Lichess 官方每日一题按 UTC 00:00 轮换，缓存键使用 UTC 日期，避免本地午夜至早 8 点缓存昨日真题
+ */
+export function getTodayUtcDateKey(nowMs?: number): string {
+  const d = nowMs !== undefined ? new Date(nowMs) : new Date();
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
 export function formatDateDisplay(dateKey: string): string {
   return dateKey.replace(/-/g, '.');
 }
@@ -106,22 +114,30 @@ export function parseLichessApiPayload(
   }
 
   const rawTokens = game.pgn
+    .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\{[^}]*\}/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\$\d+/g, ' ')
     .replace(/\d+\.\.\./g, ' ')
     .replace(/\d+\./g, ' ')
     .trim()
     .split(/\s+/)
     .filter((tok: string) => tok.length > 0 && tok !== '*' && tok !== '1-0' && tok !== '0-1' && tok !== '1/2-1/2');
 
-  const initialPly = puz.initialPly ?? rawTokens.length;
+  const initialPly = (typeof puz.initialPly === 'number' && Number.isInteger(puz.initialPly))
+    ? puz.initialPly
+    : rawTokens.length;
   const firstSolutionUci = puz.solution[0];
+  if (typeof firstSolutionUci !== 'string' || firstSolutionUci.trim().length < 4) {
+    return undefined;
+  }
 
   // Lichess API 的 initialPly 通常是 0-based（需要走到 initialPly + 1 步），兼容检查 initialPly + 1 与 initialPly
   const candidateTargets: number[] = [initialPly + 1, initialPly];
   let matchedEngine: ChessEngine | undefined = undefined;
 
   for (const targetCount of candidateTargets) {
-    if (targetCount < 0 || targetCount > rawTokens.length) {
+    if (!Number.isInteger(targetCount) || targetCount < 0 || targetCount > rawTokens.length) {
       continue;
     }
     const eng = new ChessEngine();
@@ -151,6 +167,9 @@ export function parseLichessApiPayload(
   const verifyEngine = new ChessEngine();
   verifyEngine.loadFen(startFen);
   for (const uci of puz.solution) {
+    if (typeof uci !== 'string' || uci.trim().length < 4) {
+      return undefined;
+    }
     const stepMove = verifyEngine.findLegalMoveByUci(uci);
     if (!stepMove) {
       return undefined;
@@ -180,11 +199,32 @@ export function parseLichessApiPayload(
   };
 }
 
+interface FetchPuzzleResult {
+  puzzle?: ChessPuzzle;
+  networkAbort: boolean;
+}
+
+function isValidCachedPuzzle(item: ChessPuzzle | undefined): boolean {
+  if (!item) {
+    return false;
+  }
+  return (
+    typeof item.id === 'string' &&
+    item.id.length > 0 &&
+    typeof item.fen === 'string' &&
+    item.fen.length >= 10 &&
+    (item.playerColor === 'w' || item.playerColor === 'b') &&
+    Array.isArray(item.solutionUci) &&
+    item.solutionUci.length > 0
+  );
+}
+
 class LichessPuzzleService {
   private prefStore: preferences.Preferences | undefined = undefined;
   private cachedDailyPuzzle: ChessPuzzle | undefined = undefined;
-  private cachedDailyDate: string = '';
+  private cachedDailyUtcDate: string = '';
   private extraPuzzles: ChessPuzzle[] = [];
+  private isSyncingExtra: boolean = false;
   private initialized: boolean = false;
 
   init(context: common.UIAbilityContext): void {
@@ -197,7 +237,7 @@ class LichessPuzzleService {
       this.prefStore = store;
       this.hydrateFromStore(store);
     } catch (_err) {
-      preferences.getPreferences(context, STORE_NAME).then((store: preferences.Preferences) => {
+      preferences.getPreferences(context, { name: STORE_NAME }).then((store: preferences.Preferences) => {
         this.prefStore = store;
         this.hydrateFromStore(store);
       }).catch(() => {});
@@ -206,20 +246,25 @@ class LichessPuzzleService {
 
   private hydrateFromStore(store: preferences.Preferences): void {
     try {
-      this.cachedDailyDate = store.getSync(KEY_DAILY_DATE, '') as string;
+      this.cachedDailyUtcDate = store.getSync(KEY_DAILY_DATE, '') as string;
       const rawDaily = store.getSync(KEY_DAILY_JSON, '') as string;
       if (rawDaily.length > 0) {
-        this.cachedDailyPuzzle = JSON.parse(rawDaily) as ChessPuzzle;
+        const parsedDaily = JSON.parse(rawDaily) as ChessPuzzle;
+        this.cachedDailyPuzzle = isValidCachedPuzzle(parsedDaily) ? parsedDaily : undefined;
       }
+    } catch (_err) {
+      this.cachedDailyPuzzle = undefined;
+      this.cachedDailyUtcDate = '';
+    }
+    try {
       const rawExtra = store.getSync(KEY_EXTRA_PUZZLES_JSON, '') as string;
       if (rawExtra.length > 0) {
         const list = JSON.parse(rawExtra) as ChessPuzzle[];
         if (Array.isArray(list)) {
-          this.extraPuzzles = list;
+          this.extraPuzzles = list.filter((p: ChessPuzzle) => isValidCachedPuzzle(p));
         }
       }
     } catch (_err) {
-      this.cachedDailyPuzzle = undefined;
       this.extraPuzzles = [];
     }
   }
@@ -252,11 +297,11 @@ class LichessPuzzleService {
   }
 
   getCurrentDailyPuzzle(): ChessPuzzle {
-    const today = getTodayDateKey();
-    if (this.cachedDailyDate === today && this.cachedDailyPuzzle !== undefined) {
+    const utcToday = getTodayUtcDateKey();
+    if (this.cachedDailyUtcDate === utcToday && this.cachedDailyPuzzle !== undefined) {
       return this.cachedDailyPuzzle;
     }
-    return this.getOfflineDailyPuzzle(today);
+    return this.getOfflineDailyPuzzle(getTodayDateKey());
   }
 
   getAllPuzzles(): ChessPuzzle[] {
@@ -271,75 +316,97 @@ class LichessPuzzleService {
    * 在线同步 Lichess 官方每日一题（https://lichess.org/api/puzzle/daily）
    */
   async syncLichessDailyPuzzle(): Promise<ChessPuzzle | undefined> {
-    const today = getTodayDateKey();
-    const fetched = await this.fetchEndpoint('https://lichess.org/api/puzzle/daily', '今日', 'Lichess 每日真题');
-    if (!fetched) {
+    const utcToday = getTodayUtcDateKey();
+    const res = await this.fetchEndpoint('https://lichess.org/api/puzzle/daily', '今日', 'Lichess 每日真题');
+    if (!res.puzzle) {
       return undefined;
     }
-    this.cachedDailyDate = today;
-    this.cachedDailyPuzzle = fetched;
+    this.cachedDailyUtcDate = utcToday;
+    this.cachedDailyPuzzle = res.puzzle;
     if (this.prefStore) {
       try {
-        this.prefStore.putSync(KEY_DAILY_DATE, today);
-        this.prefStore.putSync(KEY_DAILY_JSON, JSON.stringify(fetched));
+        this.prefStore.putSync(KEY_DAILY_DATE, utcToday);
+        this.prefStore.putSync(KEY_DAILY_JSON, JSON.stringify(res.puzzle));
         this.prefStore.flush().catch(() => {});
       } catch (_err) {
         // 忽略落盘异常
       }
     }
-    return fetched;
+    return res.puzzle;
   }
 
   /**
    * 从 Lichess 公开题库批量拉取额外真题并持久化缓存到本地
    */
   async syncExtraLichessPuzzles(batchSize: number = 5): Promise<number> {
-    const existingIds = new Set<string>(this.extraPuzzles.map((p: ChessPuzzle) => p.lichessId ?? ''));
-    const pending = CURATED_LICHESS_IDS.filter((id: string) => !existingIds.has(id)).slice(0, batchSize);
-    let addedCount = 0;
-
-    for (const lichessId of pending) {
-      const nextNum = CHESS_PUZZLES.length + this.extraPuzzles.length + 1;
-      const idxLabel = nextNum < 100 ? `${nextNum}` : `${nextNum}`;
-      const puz = await this.fetchEndpoint(`https://lichess.org/api/puzzle/${lichessId}`, idxLabel, 'Lichess 题库');
-      if (puz) {
-        this.extraPuzzles.push(puz);
-        addedCount++;
-      }
+    if (this.isSyncingExtra) {
+      return 0;
     }
+    this.isSyncingExtra = true;
+    let addedCount = 0;
+    try {
+      const existingIds = new Set<string>(this.extraPuzzles.map((p: ChessPuzzle) => p.lichessId ?? ''));
+      const pending = CURATED_LICHESS_IDS.filter((id: string) => !existingIds.has(id)).slice(0, batchSize);
 
-    if (addedCount > 0 && this.prefStore) {
-      try {
-        this.prefStore.putSync(KEY_EXTRA_PUZZLES_JSON, JSON.stringify(this.extraPuzzles));
-        this.prefStore.flush().catch(() => {});
-      } catch (_err) {
-        // 忽略落盘异常
+      for (const lichessId of pending) {
+        const nextNum = CHESS_PUZZLES.length + this.extraPuzzles.length + 1;
+        const idxLabel = `${nextNum}`;
+        const res = await this.fetchEndpoint(`https://lichess.org/api/puzzle/${lichessId}`, idxLabel, 'Lichess 题库');
+        if (res.networkAbort) {
+          // 离线/超时/限流时立即终止后续请求，避免连续多次超时卡顿
+          break;
+        }
+        if (res.puzzle && !existingIds.has(lichessId)) {
+          existingIds.add(lichessId);
+          this.extraPuzzles.push(res.puzzle);
+          addedCount++;
+        }
       }
+
+      if (addedCount > 0 && this.prefStore) {
+        try {
+          this.prefStore.putSync(KEY_EXTRA_PUZZLES_JSON, JSON.stringify(this.extraPuzzles));
+          this.prefStore.flush().catch(() => {});
+        } catch (_err) {
+          // 忽略落盘异常
+        }
+      }
+    } finally {
+      this.isSyncingExtra = false;
     }
     return addedCount;
   }
 
-  private async fetchEndpoint(url: string, indexLabel: string, titlePrefix: string): Promise<ChessPuzzle | undefined> {
+  private async fetchEndpoint(url: string, indexLabel: string, titlePrefix: string): Promise<FetchPuzzleResult> {
     const client = http.createHttp();
     try {
       const resp = await client.request(url, {
         method: http.RequestMethod.GET,
-        connectTimeout: 6500,
-        readTimeout: 8000,
+        usingCache: false,
+        connectTimeout: 5500,
+        readTimeout: 7000,
         expectDataType: http.HttpDataType.STRING,
         header: {
-          'Accept': 'application/json'
+          'Accept': 'application/json',
+          'User-Agent': 'AtelierChess-HarmonyOS/1.0'
         }
       });
+      if (resp.responseCode === 429 || resp.responseCode >= 500) {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'lichess rate/server error %{public}d for %{public}s', resp.responseCode, url);
+        return { networkAbort: true };
+      }
       if (resp.responseCode !== 200 || typeof resp.result !== 'string') {
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'lichess http status %{public}d for %{public}s', resp.responseCode, url);
-        return undefined;
+        return { networkAbort: false };
       }
       const parsed = JSON.parse(resp.result) as LichessApiResponse;
-      return parseLichessApiPayload(parsed, indexLabel, titlePrefix);
+      return {
+        puzzle: parseLichessApiPayload(parsed, indexLabel, titlePrefix),
+        networkAbort: false
+      };
     } catch (err) {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'lichess fetch failed: %{public}s', JSON.stringify(err));
-      return undefined;
+      return { networkAbort: true };
     } finally {
       client.destroy();
     }

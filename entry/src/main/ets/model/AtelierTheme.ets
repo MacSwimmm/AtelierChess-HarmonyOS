@@ -544,6 +544,9 @@ export class AtelierMetrics {
   static readonly CTA_TRANSITION_MS: number = 280;
 }
 
+let cachedImmersiveSupported: boolean | undefined = undefined;
+const immersiveMaterialCache: Map<string, uiMaterial.ImmersiveMaterial> = new Map<string, uiMaterial.ImmersiveMaterial>();
+
 /**
  * 构建鸿蒙 API 26 原生沉静光感液态玻璃材质（ImmersiveMaterial）
  * - 深色主题启用原生 ImmersiveMaterial（暗场下光学通透且带交互形变与光感反馈）
@@ -558,19 +561,28 @@ export function buildHarmonyLiquidGlass(
     return undefined;
   }
   try {
-    if (uiMaterial.isImmersiveMaterialSupported()) {
-      return new uiMaterial.ImmersiveMaterial({
-        style: style,
-        colorInvert: false,
-        applyShadow: false,
-        interactive: interactive,
-        lightEffect: {
-          color: theme.glassLightFeedback
-        }
-      });
+    if (cachedImmersiveSupported === undefined) {
+      cachedImmersiveSupported = uiMaterial.isImmersiveMaterialSupported();
+    }
+    if (cachedImmersiveSupported) {
+      const cacheKey = `${style}_${interactive ? '1' : '0'}_${theme.glassLightFeedback}`;
+      let mat = immersiveMaterialCache.get(cacheKey);
+      if (!mat) {
+        mat = new uiMaterial.ImmersiveMaterial({
+          style: style,
+          colorInvert: false,
+          applyShadow: false,
+          interactive: interactive,
+          lightEffect: {
+            color: theme.glassLightFeedback
+          }
+        });
+        immersiveMaterialCache.set(cacheKey, mat);
+      }
+      return mat;
     }
   } catch (_err) {
-    // 模拟器或不支持沉浸材质的设备自动回退至 backgroundEffect
+    cachedImmersiveSupported = false;
   }
   return undefined;
 }

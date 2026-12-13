@@ -17,6 +17,7 @@ export default class EntryAbility extends UIAbility {
   private mainWindowRef: window.Window | undefined = undefined;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    AppStorage.setOrCreate<boolean>('isAppInBackground', false);
     // 优先同步加载用户主题（默认跟随系统）、难度、皮肤、棋局存档与战绩进度
     appSettingsService.init(this.context);
     gameSessionService.init(this.context);
@@ -100,11 +101,13 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    AppStorage.setOrCreate<boolean>('isAppInBackground', false);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onForeground');
   }
 
   onBackground(): void {
-    // 进入后台前立即落盘当前进行中的对局与棋钟，防止系统回收进程导致棋局丢失
+    AppStorage.setOrCreate<boolean>('isAppInBackground', true);
+    // 进入后台前立即同步落盘当前进行中的对局与棋钟，防止系统回收进程导致棋局丢失
     gameSessionService.triggerBackgroundFlush();
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onBackground');
   }

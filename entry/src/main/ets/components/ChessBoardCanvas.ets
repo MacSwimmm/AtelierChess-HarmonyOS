@@ -123,6 +123,11 @@ export struct ChessBoardCanvas {
   private lastAnimatedSeq: number = 0;
   private hiddenDestPrimary: SquareCoord | undefined = undefined;
   private hiddenDestRook: SquareCoord | undefined = undefined;
+  private animVisualSignature: string = '';
+
+  private buildVisualSignature(): string {
+    return `${this.boardFlipped ? '1' : '0'}_${Math.round(this.boardSize)}_${this.themeMode}_${this.pieceSkinId}_${this.tabletopOrientation}`;
+  }
 
   aboutToAppear(): void {
     const uiCtx = this.getUIContext();
@@ -192,6 +197,12 @@ export struct ChessBoardCanvas {
       return;
     }
 
+    // 若飞行动画期间棋盘翻转、尺寸变化、主题或皮肤切换，立即中止旧飞行层，避免坐标或材质错位
+    if ((this.flyVisible || this.rookVisible || this.capVisible) &&
+      this.buildVisualSignature() !== this.animVisualSignature) {
+      this.cancelActiveAnimations();
+    }
+
     // 常规交互（选子、提示箭头、翻转等）：直接刷新底层静态棋盘
     this.drawBaseBoard();
   }
@@ -214,9 +225,17 @@ export struct ChessBoardCanvas {
    */
   private launchGpuMoveAnimation(move: ChessMove): void {
     this.cancelActiveAnimations();
-    const gen = this.animGeneration;
     const cell = this.getCellSize();
+    if (!this.isFlyReady || cell <= 0) {
+      // 飞行画布尚未就绪时直接绘制完整静态棋盘，避免目标棋子短暂消失
+      this.drawBaseBoard();
+      return;
+    }
+
+    const gen = this.animGeneration;
+    this.animVisualSignature = this.buildVisualSignature();
     const isFaceToFace = this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face';
+    const topSeatColor: PieceColor = this.boardFlipped ? 'w' : 'b';
     const uiCtx = this.getUIContext();
 
     // 1. 标记目标格棋子暂时隐藏（改由顶层 GPU 飞行画布承载），重绘一次底层静态盘面
@@ -226,20 +245,22 @@ export struct ChessBoardCanvas {
     if (move.isCastleKingside) {
       rookFromCol = 7;
       rookToCol = 5;
-      this.hiddenDestRook = { row: move.fromRow, col: 5 };
+      if (this.isRookReady) {
+        this.hiddenDestRook = { row: move.fromRow, col: 5 };
+      }
     } else if (move.isCastleQueenside) {
       rookFromCol = 0;
       rookToCol = 3;
-      this.hiddenDestRook = { row: move.fromRow, col: 3 };
+      if (this.isRookReady) {
+        this.hiddenDestRook = { row: move.fromRow, col: 3 };
+      }
     }
     this.drawBaseBoard();
 
     // 2. 在顶层微型画布上一次性绘制主飞行棋子
     const landedKind: PieceKind = move.promotion ? move.promotion : move.piece.kind;
-    const primaryRot = isFaceToFace && move.piece.color === 'b';
-    if (this.isFlyReady) {
-      this.drawSingleOverlayPiece(this.flyCtx, landedKind, move.piece.color, cell, primaryRot);
-    }
+    const primaryRot = isFaceToFace && move.piece.color === topSeatColor;
+    this.drawSingleOverlayPiece(this.flyCtx, landedKind, move.piece.color, cell, primaryRot);
 
     const fromV = this.toVisual(move.fromRow, move.fromCol);
     const toV = this.toVisual(move.toRow, move.toCol);
@@ -273,7 +294,7 @@ export struct ChessBoardCanvas {
       const capRow = move.isEnPassant ? move.fromRow : move.toRow;
       const capCol = move.toCol;
       const capV = this.toVisual(capRow, capCol);
-      const capRot = isFaceToFace && move.captured.color === 'b';
+      const capRot = isFaceToFace && move.captured.color === topSeatColor;
       this.drawSingleOverlayPiece(this.capCtx, move.captured.kind, move.captured.color, cell, capRot);
       this.capX = capV.col * cell;
       this.capY = capV.row * cell;
@@ -429,11 +450,26 @@ export struct ChessBoardCanvas {
           this.isBaseReady = true;
           this.processBoardUpdate();
         })
+        .onAreaChange((_oldVal: Area, _newVal: Area) => {
+          if (this.isBaseReady) {
+            this.onPropsChanged();
+          }
+        })
         .onClick((event: ClickEvent) => {
           const cellSize = this.getCellSize();
+          if (cellSize <= 0 || !Number.isFinite(cellSize)) {
+            return;
+          }
           const visualCol = Math.floor(event.x / cellSize);
           const visualRow = Math.floor(event.y / cellSize);
-          if (visualCol < 0 || visualCol > 7 || visualRow < 0 || visualRow > 7) {
+          if (
+            !Number.isFinite(visualCol) ||
+            !Number.isFinite(visualRow) ||
+            visualCol < 0 ||
+            visualCol > 7 ||
+            visualRow < 0 ||
+            visualRow > 7
+          ) {
             return;
           }
           const boardRow = this.boardFlipped ? 7 - visualRow : visualRow;
@@ -681,7 +717,8 @@ export struct ChessBoardCanvas {
         const v = this.toVisual(br, bc);
         const cx = v.col * cell + cell / 2;
         const cy = v.row * cell + cell / 2;
-        const rot = isFaceToFace && piece.color === 'b';
+        const topSeatColor: PieceColor = this.boardFlipped ? 'w' : 'b';
+        const rot = isFaceToFace && piece.color === topSeatColor;
         const isSel = this.selectedSquare !== undefined &&
           this.selectedSquare.row === br &&
           this.selectedSquare.col === bc;

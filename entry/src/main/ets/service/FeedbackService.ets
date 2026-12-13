@@ -34,6 +34,9 @@ class FeedbackService {
   private dropEffectId: string = '';
   private lastTapMs: number = 0;
   private initialized: boolean = false;
+  private poolGeneration: number = 0;
+  private dirtyKeys: Set<string> = new Set<string>();
+  private loggedVibrateFallbackWarn: boolean = false;
 
   /**
    * 在 UIAbility.onCreate 中调用：读取持久化设置、预加载落子音效、探测设备支持的触感效果
@@ -124,21 +127,52 @@ class FeedbackService {
   // ===================== 内部实现 =====================
 
   private loadSettings(context: common.UIAbilityContext): void {
-    preferences.getPreferences(context, PREF_STORE_NAME).then((store: preferences.Preferences) => {
+    try {
+      const store = preferences.getPreferencesSync(context, { name: PREF_STORE_NAME });
       this.prefStore = store;
-      const haptic = store.getSync(KEY_HAPTIC_ENABLED, true) as boolean;
-      const sound = store.getSync(KEY_SOUND_ENABLED, true) as boolean;
-      const proMode = store.getSync(KEY_PRO_MODE_ENABLED, false) as boolean;
-      AppStorage.setOrCreate<boolean>(KEY_HAPTIC_ENABLED, haptic);
-      AppStorage.setOrCreate<boolean>(KEY_SOUND_ENABLED, sound);
-      AppStorage.setOrCreate<boolean>(KEY_PRO_MODE_ENABLED, proMode);
-    }).catch((err: Error) => {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'load preferences failed: %{public}s', err.message);
-    });
+      this.hydrateFromStore(store);
+    } catch (_syncErr) {
+      preferences.getPreferences(context, { name: PREF_STORE_NAME }).then((store: preferences.Preferences) => {
+        this.prefStore = store;
+        this.hydrateFromStore(store);
+      }).catch((err: Error) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'load preferences failed: %{public}s', err.message);
+      });
+    }
+  }
+
+  private hydrateFromStore(store: preferences.Preferences): void {
+    try {
+      const keys: [string, boolean][] = [
+        [KEY_HAPTIC_ENABLED, true],
+        [KEY_SOUND_ENABLED, true],
+        [KEY_PRO_MODE_ENABLED, false]
+      ];
+      let hasDirtyFlush = false;
+      for (const pair of keys) {
+        const key = pair[0];
+        const fallback = pair[1];
+        if (this.dirtyKeys.has(key)) {
+          const current = AppStorage.get<boolean>(key) ?? fallback;
+          store.putSync(key, current);
+          hasDirtyFlush = true;
+        } else {
+          const val = store.getSync(key, fallback) as boolean;
+          AppStorage.setOrCreate<boolean>(key, val);
+        }
+      }
+      this.dirtyKeys.clear();
+      if (hasDirtyFlush) {
+        store.flush().catch(() => {});
+      }
+    } catch (_err) {
+      // 保留默认值
+    }
   }
 
   private persist(key: string, value: boolean): void {
     if (!this.prefStore) {
+      this.dirtyKeys.add(key);
       return;
     }
     try {
@@ -232,8 +266,9 @@ class FeedbackService {
           // 静默忽略
         });
       }
-    } catch (err) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'vibrate failed: %{public}s', JSON.stringify(err));
+    } catch (_err) {
+      // 避免高频点击路径触发日志刷屏，仅标记异常状态
+      this.loggedVibrateFallbackWarn = true;
     }
   }
 
@@ -243,7 +278,9 @@ class FeedbackService {
       canIUse('SystemCapability.Multimedia.Media.SoundPool') &&
       canIUse('SystemCapability.Multimedia.Audio.Core')
     ) {
-      this.resManager = context.resourceManager;
+      const gen = ++this.poolGeneration;
+      const rm = context.resourceManager;
+      this.resManager = rm;
       // @SuppressWarnings syscap
       const rendererInfo: audio.AudioRendererInfo = {
         usage: audio.StreamUsage.STREAM_USAGE_GAME,
@@ -251,30 +288,60 @@ class FeedbackService {
       };
       // @SuppressWarnings syscap
       media.createSoundPool(4, rendererInfo).then((pool: media.SoundPool) => {
+        if (gen !== this.poolGeneration) {
+          pool.release().catch(() => {});
+          return;
+        }
         this.soundPool = pool;
         pool.on('loadComplete', (soundId: number) => {
+          if (gen !== this.poolGeneration) {
+            return;
+          }
           this.loadedSoundIds.add(soundId);
           const fileName = this.soundFileMap.get(soundId);
-          if (fileName && this.resManager) {
-            this.resManager.closeRawFd(fileName).catch(() => {});
+          if (fileName) {
+            rm.closeRawFd(fileName).catch(() => {});
             this.soundFileMap.delete(soundId);
           }
         });
         pool.on('error', (err) => {
           hilog.warn(LOG_DOMAIN, LOG_TAG, 'SoundPool runtime error: %{public}s', JSON.stringify(err));
+          // 解码失败时释放挂起中的 rawFd，防止文件描述符泄漏
+          this.soundFileMap.forEach((fileName: string) => {
+            rm.closeRawFd(fileName).catch(() => {});
+          });
+          this.soundFileMap.clear();
         });
-        this.loadRawSound(context, pool, 'piece_move.wav', true);
-        this.loadRawSound(context, pool, 'piece_capture.wav', false);
+        this.loadRawSound(rm, pool, 'piece_move.wav', true, gen);
+        this.loadRawSound(rm, pool, 'piece_capture.wav', false, gen);
       }).catch((err: Error) => {
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'createSoundPool failed: %{public}s', err.message);
       });
     }
   }
 
-  private loadRawSound(context: common.UIAbilityContext, pool: media.SoundPool, fileName: string, isMove: boolean): void {
-    context.resourceManager.getRawFd(fileName).then((fdInfo) => {
+  private loadRawSound(
+    rm: resourceManager.ResourceManager,
+    pool: media.SoundPool,
+    fileName: string,
+    isMove: boolean,
+    gen: number
+  ): void {
+    let fdOpened = false;
+    rm.getRawFd(fileName).then((fdInfo) => {
+      fdOpened = true;
+      if (gen !== this.poolGeneration) {
+        rm.closeRawFd(fileName).catch(() => {});
+        return Promise.resolve(-1);
+      }
       return pool.load(fdInfo.fd, fdInfo.offset, fdInfo.length);
     }).then((soundId: number) => {
+      if (soundId < 0 || gen !== this.poolGeneration) {
+        if (fdOpened) {
+          rm.closeRawFd(fileName).catch(() => {});
+        }
+        return;
+      }
       if (isMove) {
         this.moveSoundId = soundId;
       } else {
@@ -282,13 +349,14 @@ class FeedbackService {
       }
       if (this.loadedSoundIds.has(soundId)) {
         // loadComplete 已先于 Promise 回调触发时直接释放 fd
-        if (this.resManager) {
-          this.resManager.closeRawFd(fileName).catch(() => {});
-        }
+        rm.closeRawFd(fileName).catch(() => {});
       } else {
         this.soundFileMap.set(soundId, fileName);
       }
     }).catch((err: Error) => {
+      if (fdOpened) {
+        rm.closeRawFd(fileName).catch(() => {});
+      }
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'load sound %{public}s failed: %{public}s', fileName, err.message);
     });
   }
@@ -322,6 +390,7 @@ class FeedbackService {
   }
 
   release(): void {
+    this.poolGeneration++;
     if (this.soundPool) {
       try {
         this.soundPool.off('loadComplete');
@@ -331,6 +400,12 @@ class FeedbackService {
       }
       this.soundPool.release().catch(() => {});
       this.soundPool = undefined;
+    }
+    if (this.resManager) {
+      const rm = this.resManager;
+      this.soundFileMap.forEach((fileName: string) => {
+        rm.closeRawFd(fileName).catch(() => {});
+      });
     }
     this.loadedSoundIds.clear();
     this.soundFileMap.clear();

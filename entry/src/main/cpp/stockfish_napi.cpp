@@ -120,9 +120,8 @@ void InitializeStockfishHardwareAndTables() {
     Bitbases::init();
     Endgames::init();
 
-    // 第六步：先启动原生搜索工作线程，再配置置换表大小（避免 TranspositionTable::resize 访问空主线程指针）
+    // 第六步：先设置原生搜索工作线程数（Options 赋值回调 on_threads 会自动启动线程池），再配置置换表大小
     Options["Threads"] = std::to_string(DEFAULT_ENGINE_THREADS);
-    Threads.set(Options["Threads"]);
     Options["Hash"] = std::to_string(DEFAULT_HASH_SIZE_MB);
 
     // 第七步：清空历史启发与置换表，完成引擎冷启动
@@ -303,10 +302,15 @@ void ExecuteEngineTask(napi_env /*env*/, void* rawContext) {
 
     Options["Skill Level"] = std::to_string(clampedSkillLevel);
 
-    // 构造局面与状态栈
+    // 构造局面与状态栈，并校验双方均存在唯一王，防止异常 FEN 触发底层位棋盘断言或空指针解引用
     Position boardPosition;
     StateListPtr stateHistory(new std::deque<StateInfo>(1));
     boardPosition.set(task->inputFen, false, &stateHistory->back(), Threads.main());
+    if (boardPosition.count<KING>(WHITE) != 1 || boardPosition.count<KING>(BLACK) != 1) {
+        task->searchSucceeded = false;
+        task->errorMessage = "FEN 局面缺少合法双方王棋";
+        return;
+    }
 
     // 配置时间与深度搜索上限
     Search::LimitsType searchLimits;
@@ -354,14 +358,25 @@ void ExecuteEngineTask(napi_env /*env*/, void* rawContext) {
     task->bestMoveUci = UCI::move(chosenMove, false);
     task->completedSearchDepth = static_cast<int>(mainSearchThread->completedDepth);
 
-    // 解析局面评估值（区分常规分值与杀棋步数，统一转换为白方视角）
+    // 解析局面评估值（区分无效哨兵值、杀棋步数与常规厘兵分值，统一转换为白方视角）
     Value rawScore = bestRootMove.score;
+    if (rawScore == -VALUE_INFINITE || rawScore == VALUE_INFINITE || rawScore == VALUE_NONE) {
+        Value fallbackScore = bestRootMove.previousScore;
+        if (fallbackScore != -VALUE_INFINITE && fallbackScore != VALUE_INFINITE && fallbackScore != VALUE_NONE) {
+            rawScore = fallbackScore;
+        } else {
+            rawScore = VALUE_ZERO;
+        }
+    }
+
     int sideMultiplier = (boardPosition.side_to_move() == WHITE) ? 1 : -1;
 
-    if (std::abs(rawScore) >= VALUE_MATE_IN_MAX_PLY) {
+    if (std::abs(static_cast<int>(rawScore)) >= static_cast<int>(VALUE_MATE_IN_MAX_PLY) &&
+        std::abs(static_cast<int>(rawScore)) <= static_cast<int>(VALUE_MATE)) {
         task->isMateScore = true;
-        int matePlies = (rawScore > 0) ? (VALUE_MATE - rawScore + 1) / 2
-                                       : -(VALUE_MATE + rawScore) / 2;
+        int matePlies = (rawScore > 0)
+            ? std::max(1, static_cast<int>(VALUE_MATE - rawScore + 1) / 2)
+            : -std::max(1, static_cast<int>(VALUE_MATE + rawScore) / 2);
         task->mateInMoves = matePlies * sideMultiplier;
         task->evaluationCentipawns = (task->mateInMoves > 0) ? 10000 : -10000;
     } else {

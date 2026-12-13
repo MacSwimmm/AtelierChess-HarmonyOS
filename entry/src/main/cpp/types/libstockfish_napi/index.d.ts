@@ -8,6 +8,20 @@ export interface StockfishMoveResult {
   error: string;
 }
 
+export interface StockfishNapiModule {
+  initEngine: () => boolean;
+  initEngineAsync: () => Promise<boolean>;
+  newGame: () => void;
+  stopSearch: () => void;
+  getEngineVersion: () => string;
+  getBestMoveAsync: (
+    fen: string,
+    skillLevel: number,
+    moveTimeMs: number,
+    depth: number
+  ) => Promise<StockfishMoveResult>;
+}
+
 export const initEngine: () => boolean;
 export const initEngineAsync: () => Promise<boolean>;
 export const newGame: () => void;
@@ -19,3 +33,6 @@ export const getBestMoveAsync: (
   moveTimeMs: number,
   depth: number
 ) => Promise<StockfishMoveResult>;
+
+declare const stockfishNapi: StockfishNapiModule;
+export default stockfishNapi;

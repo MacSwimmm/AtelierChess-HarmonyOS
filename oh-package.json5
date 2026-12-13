@@ -1,6 +1,6 @@
 {
   "modelVersion": "26.0.0",
-  "description": "Please describe the basic information.",
+  "description": "Atelier Chess (格弈) — 原生 HarmonyOS NEXT 国际象棋应用（Stockfish 11 C++ NAPI）",
   "dependencies": {
   },
   "devDependencies": {

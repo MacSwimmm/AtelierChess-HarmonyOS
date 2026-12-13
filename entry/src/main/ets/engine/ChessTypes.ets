@@ -140,6 +140,9 @@ export function oppositeColor(color: PieceColor): PieceColor {
 }
 
 export function squareToAlgebraic(row: number, col: number): string {
+  if (row < 0 || row > 7 || col < 0 || col > 7) {
+    return '';
+  }
   return `${FILES[col]}${RANKS[row]}`;
 }
 

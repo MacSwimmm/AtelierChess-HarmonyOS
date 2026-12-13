@@ -6,7 +6,18 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ChessEngine } from '../main/ets/engine/ChessEngine';
 import { CHESS_PUZZLES } from '../main/ets/engine/ChessPuzzles';
-import { AI_DIFFICULTY_PRESETS, TIME_CONTROL_PRESETS } from '../main/ets/engine/ChessTypes';
+import {
+  AI_DIFFICULTY_PRESETS,
+  squareToAlgebraic,
+  TIME_CONTROL_PRESETS
+} from '../main/ets/engine/ChessTypes';
+import {
+  classifyMoveQuality,
+  cpToWinPercent,
+  summarizeSideAnalysis,
+  winLossToMoveAccuracy
+} from '../main/ets/engine/GameAnalysisService';
+import { analyzeTacticalBoard, evaluateMoveSafety } from '../main/ets/engine/TacticalAnalyzer';
 import {
   BOARD_SKIN_PRESETS,
   DARK_THEME,
@@ -15,6 +26,9 @@ import {
   resolveBoardSkinColors,
   resolvePieceSkinPalette
 } from '../main/ets/model/AtelierTheme';
+import { chessStatsService } from '../main/ets/service/ChessStatsService';
+import { getTodayUtcDateKey, parseLichessApiPayload } from '../main/ets/service/LichessPuzzleService';
+import { buildPgnString, STANDARD_INITIAL_FEN } from '../main/ets/service/PgnService';
 
 function playUciSequence(engine: ChessEngine, moves: string[]): boolean {
   for (const uci of moves) {
@@ -260,8 +274,183 @@ export default function chessEngineTest() {
         }
         if (puzzle.category === 'mate' || puzzle.themeTag.includes('杀')) {
           expect(eng.getGameStatus()).assertEqual('checkmate');
+        } else {
+          // 非杀棋战术题：走完标准解后对手不可存在一步反杀（防 p51/p52 类底线漏算）
+          const oppReplies = eng.getAllLegalMoves();
+          let oppHasMateIn1 = false;
+          for (const reply of oppReplies) {
+            eng.makeMove(reply);
+            if (eng.getGameStatus() === 'checkmate') {
+              oppHasMateIn1 = true;
+            }
+            eng.undoMove();
+            if (oppHasMateIn1) {
+              break;
+            }
+          }
+          expect(oppHasMateIn1).assertFalse();
+        }
+
+        // 多步杀题必须不存在一步杀捷径（防 p08/p29/p31 类 cook）
+        if ((puzzle.category === 'mate' || puzzle.themeTag.includes('杀')) && puzzle.solutionUci.length >= 3) {
+          const checkCook = new ChessEngine();
+          checkCook.loadFen(puzzle.fen);
+          let hasMateIn1Cook = false;
+          for (const m of checkCook.getAllLegalMoves()) {
+            checkCook.makeMove(m);
+            if (checkCook.getGameStatus() === 'checkmate') {
+              hasMateIn1Cook = true;
+            }
+            checkCook.undoMove();
+            if (hasMateIn1Cook) {
+              break;
+            }
+          }
+          expect(hasMateIn1Cook).assertFalse();
         }
       }
+    });
+
+    it('fixed_puzzles_p27_p32_p50_p55_are_tactically_sound', 0, () => {
+      // p50: f7 兵被绝对牵制，白后 Qxg6 后黑方无法吃掉 g6 白后
+      const p50 = CHESS_PUZZLES.find((p) => p.id === 'p50_exploit_pinned_pawn');
+      expect(p50 !== undefined).assertTrue();
+      const eng50 = new ChessEngine();
+      eng50.loadFen(p50!.fen);
+      const m50 = eng50.findLegalMoveByUci(p50!.solutionUci[0]);
+      expect(m50 !== undefined).assertTrue();
+      eng50.makeMove(m50!);
+      const captureQueen = eng50.getAllLegalMoves().find((m) => m.toRow === 2 && m.toCol === 6);
+      expect(captureQueen === undefined).assertTrue();
+
+      // p32: 1. Re8+ Rxe8 2. Qxf7+ 后黑王不可反吃 f7 白后（有 g5 马保护）
+      const p32 = CHESS_PUZZLES.find((p) => p.id === 'p32_overload_f7_m3');
+      expect(p32 !== undefined).assertTrue();
+      const eng32 = new ChessEngine();
+      eng32.loadFen(p32!.fen);
+      expect(playUciSequence(eng32, ['e2e8', 'd8e8', 'b3f7'])).assertTrue();
+      expect(eng32.findLegalMoveByUci('g8f7') === undefined).assertTrue();
+      expect(eng32.getAllLegalMoves().length).assertEqual(1); // 唯一合法应着 g8h8
+
+      // p27: 1. Bxg7+ 后黑王不可反吃 g7，唯一合法应着 g8g7；2. Rd8+ 后唯一合法应着 c6e8
+      const p27 = CHESS_PUZZLES.find((p) => p.id === 'p27_morphy_corner_m3');
+      expect(p27 !== undefined).assertTrue();
+      const eng27 = new ChessEngine();
+      eng27.loadFen(p27!.fen);
+      expect(playUciSequence(eng27, ['c3g7'])).assertTrue();
+      expect(eng27.getAllLegalMoves().length).assertEqual(1);
+      expect(playUciSequence(eng27, ['g8g7', 'd1d8'])).assertTrue();
+      expect(eng27.getAllLegalMoves().length).assertEqual(1);
+      expect(playUciSequence(eng27, ['c6e8', 'd8e8'])).assertTrue();
+      expect(eng27.getGameStatus()).assertEqual('checkmate');
+
+      // p55: 1. Qd8+ 与 2. Rxd8+ 均必须是将军
+      const p55 = CHESS_PUZZLES.find((p) => p.id === 'p55_double_sacrifice_backrank');
+      expect(p55 !== undefined).assertTrue();
+      const eng55 = new ChessEngine();
+      eng55.loadFen(p55!.fen);
+      const r1 = eng55.makeMove(eng55.findLegalMoveByUci('d3d8')!);
+      expect(r1.san.endsWith('+')).assertTrue();
+      eng55.makeMove(eng55.findLegalMoveByUci('a8d8')!);
+      const r2 = eng55.makeMove(eng55.findLegalMoveByUci('d2d8')!);
+      expect(r2.san.endsWith('+')).assertTrue();
+    });
+
+    it('edge_cases_bounds_fen_san_and_stats_catalog_count', 0, () => {
+      expect(squareToAlgebraic(-1, 0)).assertEqual('');
+      expect(squareToAlgebraic(8, 7)).assertEqual('');
+      expect(squareToAlgebraic(7, 4)).assertEqual('e1');
+
+      // 畸形 halfMoveClock/fullMoveNumber 不会产生 NaN
+      const eng = new ChessEngine();
+      eng.loadFen('4k3/8/8/8/8/8/8/4K3 w - - abc xyz');
+      expect(eng.getFullMoveNumber()).assertEqual(1);
+      expect(eng.getGameStatus()).assertEqual('draw_insufficient');
+
+      // 每日一题时间戳 ID 不得使题库已破数量超过题库总数
+      const catalogIds = ['p01', 'p02', 'p03'];
+      const csv = 'p01,daily_2026-12-13_p01,lichess_abc12,p03';
+      expect(chessStatsService.getSolvedCountForIds(catalogIds, csv)).assertEqual(2);
+    });
+
+    it('pgn_builder_escaping_and_normalization', 0, () => {
+      const eng = new ChessEngine();
+      expect(playUciSequence(eng, ['e2e4', 'e7e5', 'g1f3'])).assertTrue();
+      const pgn = buildPgnString(eng.getHistory(), {
+        event: 'Match "A"\nLine2\\Test',
+        whiteName: 'Alice',
+        blackName: 'Bob',
+        result: 'invalid-result',
+        timeControl: '180+2',
+        initialFen: '   '
+      });
+      expect(pgn.includes('[Event "Match \\"A\\" Line2\\\\Test"]')).assertTrue();
+      expect(pgn.includes('[Result "*"]')).assertTrue();
+      expect(pgn.includes('[SetUp "1"]')).assertFalse();
+      expect(pgn.includes('1. e4 e5 2. Nf3 *')).assertTrue();
+
+      const customPgn = buildPgnString([], {
+        event: 'Custom',
+        whiteName: 'W',
+        blackName: 'B',
+        result: '1-0',
+        timeControl: '-',
+        initialFen: STANDARD_INITIAL_FEN
+      });
+      expect(customPgn.includes('[SetUp "1"]')).assertFalse();
+    });
+
+    it('lichess_payload_parser_and_utc_date_key', 0, () => {
+      const parsed = parseLichessApiPayload({
+        game: {
+          id: 'g1',
+          pgn: '[Event "Rated"] 1. f3 {weak} e5 $1 2. g4 (2. e4) Qh4#'
+        },
+        puzzle: {
+          id: 'test1',
+          rating: 1200,
+          initialPly: 2,
+          solution: ['d8h4'],
+          themes: ['mateIn1']
+        }
+      }, '今日', 'Lichess 每日真题');
+      expect(parsed !== undefined).assertTrue();
+      expect(parsed!.playerColor).assertEqual('b');
+      expect(parsed!.solutionUci[0]).assertEqual('d8h4');
+
+      // NaN initialPly 不得绕过校验
+      const badParsed = parseLichessApiPayload({
+        game: { id: 'g2', pgn: '1. e4 e5' },
+        puzzle: { id: 'bad', initialPly: Number.NaN, solution: ['e2e4'] }
+      }, '1', 'Bad');
+      // 合法回退或解析均不得崩溃
+      expect(badParsed === undefined || badParsed.id === 'lichess_bad').assertTrue();
+
+      // UTC 日期格式化验证
+      const utcKey = getTodayUtcDateKey(Date.UTC(2026, 11, 13, 0, 30, 0));
+      expect(utcKey).assertEqual('2026-12-13');
+    });
+
+    it('game_analysis_and_tactical_analyzer_accuracy', 0, () => {
+      expect(Math.round(cpToWinPercent(0))).assertEqual(50);
+      expect(winLossToMoveAccuracy(0) >= 99.9).assertTrue();
+      const bestMove = classifyMoveQuality('w', 'e2e4', 'e2e4', 20, 25, false);
+      expect(bestMove.quality).assertEqual('best');
+      const blunderMove = classifyMoveQuality('w', 'f2f3', 'e2e4', 50, -600, false);
+      expect(blunderMove.quality).assertEqual('blunder');
+      const summary = summarizeSideAnalysis([bestMove, blunderMove], 'w');
+      expect(summary.totalMoves).assertEqual(2);
+      expect(summary.best).assertEqual(1);
+      expect(summary.blunder).assertEqual(1);
+
+      // TacticalAnalyzer 识别无保护悬子与送后险地
+      const eng = new ChessEngine();
+      eng.loadFen('4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1');
+      const map = analyzeTacticalBoard(eng.getBoardSnapshot());
+      expect(map.hangingPieces.some((h) => h.row === 3 && h.col === 3)).assertTrue();
+      const winCapture = eng.findLegalMoveByUci('d2d5');
+      expect(winCapture !== undefined).assertTrue();
+      expect(evaluateMoveSafety(eng.getBoardSnapshot(), winCapture!)).assertEqual('win');
     });
   });
 }

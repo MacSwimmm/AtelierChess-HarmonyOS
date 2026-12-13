@@ -1,10 +1,10 @@
 {
   "name": "entry",
   "version": "1.0.0",
-  "description": "Please describe the basic information.",
+  "description": "Atelier Chess 格弈国际象棋主模块（ArkTS 规则引擎 + Stockfish 11 NAPI）",
   "main": "",
-  "author": "",
-  "license": "",
+  "author": "MacSwimmm",
+  "license": "GPL-3.0",
   "dependencies": {
     "libstockfish_napi.so": "file:./src/main/cpp/types/libstockfish_napi"
   }

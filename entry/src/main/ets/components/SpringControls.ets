@@ -36,8 +36,15 @@ export struct LiquidSlidingSegment {
     return Math.max(0, (this.trackWidthVp - pad * 2) / count);
   }
 
+  private getSafeSelectedIndex(): number {
+    if (this.options.length === 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(this.options.length - 1, this.selectedIndex));
+  }
+
   private getThumbOffsetX(): number {
-    return this.selectedIndex * this.getThumbWidth();
+    return this.getSafeSelectedIndex() * this.getThumbWidth();
   }
 
   build() {
@@ -96,7 +103,7 @@ export struct LiquidSlidingSegment {
                 this.onSelect(idx);
               }
             })
-        }, (label: string, idx: number) => `${this.themeMode}_${idx}_${label}`)
+        }, (label: string, idx: number) => `seg_${idx}_${label}`)
       }
       .width('100%')
       .height('100%')
@@ -134,9 +141,22 @@ export struct LiquidSlidingChipBar {
     return getAtelierTheme(this.themeMode);
   }
 
-  private getSlotWidth(): number {
+  private getSafeSelectedIndex(): number {
+    if (this.labels.length === 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(this.labels.length - 1, this.selectedIndex));
+  }
+
+  private getPillWidth(): number {
     const count = Math.max(1, this.labels.length);
-    return Math.max(0, (this.barWidthVp - 4) / count);
+    const totalGaps = Math.max(0, count - 1) * 4;
+    return Math.max(0, (this.barWidthVp - 4 - totalGaps) / count);
+  }
+
+  private getThumbOffsetX(): number {
+    const idx = this.getSafeSelectedIndex();
+    return 2 + idx * (this.getPillWidth() + 4);
   }
 
   build() {
@@ -148,7 +168,7 @@ export struct LiquidSlidingChipBar {
             .height(this.barHeight - 4)
             .borderRadius(AtelierMetrics.PILL_RADIUS)
             .backgroundColor(this.t().chipIdleBg)
-        }, (_label: string, idx: number) => `${this.themeMode}_bg_${idx}`)
+        }, (_label: string, idx: number) => `chip_bg_${idx}`)
       }
       .width('100%')
       .height('100%')
@@ -157,7 +177,7 @@ export struct LiquidSlidingChipBar {
 
       if (this.barWidthVp > 0 && this.labels.length > 0) {
         Row()
-          .width(this.getSlotWidth() - 2)
+          .width(this.getPillWidth())
           .height(this.barHeight - 4)
           .borderRadius(AtelierMetrics.PILL_RADIUS)
           .backgroundColor(this.t().chipActiveBg)
@@ -184,7 +204,7 @@ export struct LiquidSlidingChipBar {
             offsetY: 3
           })
           .translate({
-            x: 3 + this.selectedIndex * this.getSlotWidth(),
+            x: this.getThumbOffsetX(),
             y: 0
           })
           .scale({
@@ -197,7 +217,7 @@ export struct LiquidSlidingChipBar {
           .hitTestBehavior(HitTestMode.None)
       }
 
-      Row() {
+      Row({ space: 4 }) {
         ForEach(this.labels, (label: string, idx: number) => {
           Text(label)
             .fontSize(12)
@@ -224,7 +244,7 @@ export struct LiquidSlidingChipBar {
                 this.onSelect(idx);
               }
             })
-        }, (label: string, idx: number) => `${this.themeMode}_${idx}_${label}`)
+        }, (label: string, idx: number) => `chip_${idx}_${label}`)
       }
       .width('100%')
       .height('100%')
@@ -304,6 +324,7 @@ export struct LiquidGlassToggle {
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.isPressed = true;
+        feedbackService.tap();
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.isPressed = false;
       }

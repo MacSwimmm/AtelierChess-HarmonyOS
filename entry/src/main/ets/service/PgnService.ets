@@ -36,36 +36,53 @@ export function formatPgnDate(nowMs?: number): string {
   return `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
 }
 
+export type PgnSaveOutcome = 'saved' | 'cancelled' | 'failed';
+
+function sanitizePgnTag(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"').trim();
+}
+
+function normalizePgnResult(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '1-0' || trimmed === '0-1' || trimmed === '1/2-1/2' || trimmed === '*') {
+    return trimmed;
+  }
+  return '*';
+}
+
 /**
  * 生成符合 FIDE / Lichess 标准的 PGN 字符串（纯函数，可直接单元测试）
  */
 export function buildPgnString(history: MoveRecord[], meta: PgnExportMeta): string {
-  const dateText = meta.dateStr ?? formatPgnDate();
+  const dateText = sanitizePgnTag(meta.dateStr ?? formatPgnDate());
+  const safeResult = normalizePgnResult(meta.result);
   const headers: string[] = [
-    `[Event "${meta.event}"]`,
+    `[Event "${sanitizePgnTag(meta.event)}"]`,
     '[Site "Atelier Chess · HarmonyOS"]',
     `[Date "${dateText}"]`,
     '[Round "-"]',
-    `[White "${meta.whiteName}"]`,
-    `[Black "${meta.blackName}"]`,
-    `[Result "${meta.result}"]`
+    `[White "${sanitizePgnTag(meta.whiteName)}"]`,
+    `[Black "${sanitizePgnTag(meta.blackName)}"]`,
+    `[Result "${safeResult}"]`
   ];
 
-  if (meta.timeControl.length > 0) {
-    headers.push(`[TimeControl "${meta.timeControl}"]`);
+  const safeTc = sanitizePgnTag(meta.timeControl);
+  if (safeTc.length > 0) {
+    headers.push(`[TimeControl "${safeTc}"]`);
   }
-  if (meta.eco && meta.eco.length > 0) {
-    headers.push(`[ECO "${meta.eco}"]`);
+  if (meta.eco && sanitizePgnTag(meta.eco).length > 0) {
+    headers.push(`[ECO "${sanitizePgnTag(meta.eco)}"]`);
   }
-  if (meta.openingName && meta.openingName.length > 0) {
-    headers.push(`[Opening "${meta.openingName}"]`);
+  if (meta.openingName && sanitizePgnTag(meta.openingName).length > 0) {
+    headers.push(`[Opening "${sanitizePgnTag(meta.openingName)}"]`);
   }
-  if (meta.termination && meta.termination.length > 0) {
-    headers.push(`[Termination "${meta.termination}"]`);
+  if (meta.termination && sanitizePgnTag(meta.termination).length > 0) {
+    headers.push(`[Termination "${sanitizePgnTag(meta.termination)}"]`);
   }
-  if (meta.initialFen && meta.initialFen.trim() !== STANDARD_INITIAL_FEN) {
+  const trimmedFen = meta.initialFen ? sanitizePgnTag(meta.initialFen) : '';
+  if (trimmedFen.length > 0 && trimmedFen !== STANDARD_INITIAL_FEN) {
     headers.push('[SetUp "1"]');
-    headers.push(`[FEN "${meta.initialFen.trim()}"]`);
+    headers.push(`[FEN "${trimmedFen}"]`);
   }
 
   const tokens: string[] = [];
@@ -81,7 +98,7 @@ export function buildPgnString(history: MoveRecord[], meta: PgnExportMeta): stri
       tokens.push(rec.san);
     }
   }
-  tokens.push(meta.result);
+  tokens.push(safeResult);
 
   // 按 78 字符优雅换行，符合 PGN 标准阅读体验
   const lines: string[] = [];
@@ -121,7 +138,7 @@ export async function copyPgnToClipboard(pgnText: string): Promise<boolean> {
 /**
  * 通过系统文档选择器将棋谱导出为 .pgn 文件
  */
-export async function savePgnToFile(context: common.UIAbilityContext, pgnText: string): Promise<boolean> {
+export async function savePgnToFile(context: common.UIAbilityContext, pgnText: string): Promise<PgnSaveOutcome> {
   try {
     const docPicker = new picker.DocumentViewPicker(context);
     const saveOpts = new picker.DocumentSaveOptions();
@@ -132,7 +149,7 @@ export async function savePgnToFile(context: common.UIAbilityContext, pgnText: s
 
     const uris = await docPicker.save(saveOpts);
     if (!uris || uris.length === 0) {
-      return false;
+      return 'cancelled';
     }
     const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
     try {
@@ -140,10 +157,10 @@ export async function savePgnToFile(context: common.UIAbilityContext, pgnText: s
     } finally {
       fs.closeSync(file.fd);
     }
-    return true;
+    return 'saved';
   } catch (err) {
     hilog.warn(LOG_DOMAIN, LOG_TAG, 'save pgn file failed: %{public}s', JSON.stringify(err));
-    return false;
+    return 'failed';
   }
 }
 
@@ -151,6 +168,10 @@ export async function savePgnToFile(context: common.UIAbilityContext, pgnText: s
  * 调用鸿蒙原生 ShareKit 分享 PGN 棋谱（不可用时自动降级为复制剪贴板）
  */
 export async function sharePgnText(context: common.UIAbilityContext, pgnText: string, title: string): Promise<string> {
+  if (!canIUse('SystemCapability.Collaboration.SystemShare')) {
+    const copied = await copyPgnToClipboard(pgnText);
+    return copied ? 'copied' : 'failed';
+  }
   try {
     const sharedData = new systemShare.SharedData({
       utd: uniformTypeDescriptor.UniformDataType.PLAIN_TEXT,

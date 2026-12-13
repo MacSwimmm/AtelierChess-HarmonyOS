@@ -84,6 +84,7 @@ import {
 import {
   buildPgnString,
   copyPgnToClipboard,
+  PgnSaveOutcome,
   savePgnToFile,
   sharePgnText
 } from '../service/PgnService';
@@ -114,8 +115,9 @@ const PROMOTION_CHOICES: PromotionChoice[] = [
 @Entry
 @Component
 struct Index {
-  @StorageProp('topSafePx') topSafePx: number = 0;
-  @StorageProp('bottomSafePx') bottomSafePx: number = 0;
+  @StorageProp('topSafePx') @Watch('onSafeAreaChanged') topSafePx: number = 0;
+  @StorageProp('bottomSafePx') @Watch('onSafeAreaChanged') bottomSafePx: number = 0;
+  @StorageProp('isAppInBackground') @Watch('onBackgroundStateChanged') isAppInBackground: boolean = false;
   // 振动 / 音效 / 专业模式开关（由 FeedbackService 持久化并同步到 AppStorage）
   @StorageProp('hapticEnabled') hapticEnabled: boolean = true;
   @StorageProp('soundEnabled') soundEnabled: boolean = true;
@@ -239,14 +241,19 @@ struct Index {
   @State private turningPointSwingLabel: string = '';
   private aiSearchToken: number = 0;
   private hintSearchToken: number = 0;
+  private drawOfferToken: number = 0;
   private lastAiDrawOfferPly: number = -10;
   private lastHumanEvalCp: number = 0;
   private coachAutoHideTimer: number = -1;
   private stripNoticeTimer: number = -1;
   private aiRetryTimer: number = -1;
-  private plyEvalRecords: PlyEvalRecord[] = [];
+  private blunderHintTimer: number = -1;
+  private moveScrollTimer: number = -1;
+  private sparklineRedrawTimer: number = -1;
+  @State private plyEvalRecords: PlyEvalRecord[] = [];
   private sparklineSettings: RenderingContextSettings = new RenderingContextSettings(true);
-  private sparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
+  private resultSparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
+  private analysisSparklineCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.sparklineSettings);
 
   // 液态玻璃浮层与按压反馈状态
   @State private pendingPromotionMoves: ChessMove[] = [];
@@ -284,10 +291,42 @@ struct Index {
   onEffectiveThemeChanged(): void {
     this.boardVersion++;
     this.syncStatusBarColor();
+    this.scheduleSparklineRedraw();
   }
 
   onSkinChanged(): void {
     this.boardVersion++;
+  }
+
+  onSafeAreaChanged(): void {
+    this.computeBoardSize();
+  }
+
+  onBackgroundStateChanged(): void {
+    if (!this.isAppInBackground) {
+      // 回到前台时重置棋钟基准时间戳，避免把后台停留时间误扣入棋钟
+      this.lastClockTickMs = Date.now();
+    }
+  }
+
+  private scheduleSparklineRedraw(): void {
+    if (this.sparklineRedrawTimer !== -1) {
+      clearTimeout(this.sparklineRedrawTimer);
+    }
+    this.sparklineRedrawTimer = setTimeout(() => {
+      this.sparklineRedrawTimer = -1;
+      if (this.showResultSheet) {
+        this.drawEvalSparkline(this.resultSparklineCtx);
+      }
+      if (this.showAnalysisSummarySheet) {
+        this.drawEvalSparkline(this.analysisSparklineCtx);
+      }
+    }, 60);
+  }
+
+  private getCatalogSolvedCount(): number {
+    const ids = this.allPuzzles.map((p: ChessPuzzle) => p.id);
+    return chessStatsService.getSolvedCountForIds(ids, this.statsSolvedPuzzlesCsv);
   }
 
   aboutToAppear(): void {
@@ -299,10 +338,10 @@ struct Index {
     // 后台异步预热 Stockfish 原生引擎，避免冷启动阻塞主线程
     stockfishService.prewarmAsync();
 
-    // 注册后台落盘钩子至 gameSessionService 单例，供 EntryAbility.onBackground 在进程回收前保存棋局与棋钟
+    // 注册后台落盘钩子至 gameSessionService 单例，供 EntryAbility.onBackground 在进程回收前同步保存棋局与棋钟
     gameSessionService.registerBackgroundFlushHook(() => {
       if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
-        this.persistCurrentGameSession(true);
+        this.persistCurrentGameSession(true, true);
       }
     });
 
@@ -325,19 +364,34 @@ struct Index {
   aboutToDisappear(): void {
     gameSessionService.registerBackgroundFlushHook(undefined);
     if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
-      this.persistCurrentGameSession(true);
+      this.persistCurrentGameSession(true, true);
     }
     this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
     this.clearCoachTimer();
     this.clearStripNoticeTimer();
+    if (this.moveScrollTimer !== -1) {
+      clearTimeout(this.moveScrollTimer);
+      this.moveScrollTimer = -1;
+    }
+    if (this.sparklineRedrawTimer !== -1) {
+      clearTimeout(this.sparklineRedrawTimer);
+      this.sparklineRedrawTimer = -1;
+    }
   }
 
   private clearAiRetryTimer(): void {
     if (this.aiRetryTimer !== -1) {
       clearTimeout(this.aiRetryTimer);
       this.aiRetryTimer = -1;
+    }
+  }
+
+  private clearBlunderHintTimer(): void {
+    if (this.blunderHintTimer !== -1) {
+      clearTimeout(this.blunderHintTimer);
+      this.blunderHintTimer = -1;
     }
   }
 
@@ -352,8 +406,10 @@ struct Index {
 
   private cancelAllEngineTasks(): void {
     this.clearAiRetryTimer();
+    this.clearBlunderHintTimer();
     this.aiSearchToken++;
     this.hintSearchToken++;
+    this.drawOfferToken++;
     this.analysisRunToken++;
     this.puzzleSearchToken++;
     this.isAiThinking = false;
@@ -364,14 +420,12 @@ struct Index {
     stockfishService.stopSearch();
   }
 
-  private persistCurrentGameSession(inGameScreen: boolean): void {
+  private persistCurrentGameSession(inGameScreen: boolean, syncFlush: boolean = false): void {
     if (this.gameMode !== 'ai' && this.gameMode !== 'local') {
       return;
     }
     if (this.isMatchEnded() || this.moveHistory.length === 0) {
-      if (this.isMatchEnded()) {
-        gameSessionService.clearSession();
-      }
+      gameSessionService.clearSession();
       return;
     }
     const evalList: SavedPlyEval[] = this.plyEvalRecords.map((r: PlyEvalRecord): SavedPlyEval => ({
@@ -398,7 +452,7 @@ struct Index {
       wasInGameScreen: inGameScreen,
       savedAtMs: Date.now()
     };
-    gameSessionService.saveSession(session);
+    gameSessionService.saveSession(session, syncFlush);
   }
 
   private resumeSavedGame(isAutoRecover: boolean): void {
@@ -407,6 +461,7 @@ struct Index {
       return;
     }
     this.cancelAllEngineTasks();
+    stockfishService.startNewGame();
     this.stopClock();
     this.clearPuzzleTimer();
 
@@ -436,6 +491,9 @@ struct Index {
         whiteRatio: e.whiteRatio
       }))
       : [{ ply: 0, whiteCp: 0, whiteRatio: 0.5 }];
+    this.dismissCoachBanner();
+    this.lastHumanEvalCp = saved.evalWhiteCp * (saved.humanColor === 'w' ? 1 : -1);
+    this.recomputeTurningPointFromRecords();
 
     this.selectedSquare = undefined;
     this.legalTargets = [];
@@ -459,14 +517,15 @@ struct Index {
 
     this.currentScreen = 'game';
     this.syncStatusBarColor();
-    this.syncFromEngine();
-    if (this.isClockEnabled()) {
-      this.startClock();
+    this.syncFromEngine(false);
+    const savedTc = TIME_CONTROL_PRESETS[Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, saved.timeControlIdx))];
+    if (savedTc.initialSeconds > 0) {
+      this.startClock(true);
     }
     this.persistCurrentGameSession(true);
     this.showStripNotice(isAutoRecover ? '已自动恢复上次未完棋局' : '已继续上一局对弈', 2600, true);
 
-    if (this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== this.humanColor) {
+    if (saved.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== saved.humanColor) {
       this.triggerAiMove(360);
     }
   }
@@ -566,12 +625,7 @@ struct Index {
     this.turningPointSwingLabel = '';
   }
 
-  private recordPlyEvalAndCheckCoach(ply: number, whiteCp: number, whiteRatio: number): void {
-    // 截断因悔棋失效的后续评估记录，并追加当前半步评估
-    this.plyEvalRecords = this.plyEvalRecords.filter((rec: PlyEvalRecord) => rec.ply < ply);
-    this.plyEvalRecords.push({ ply: ply, whiteCp: whiteCp, whiteRatio: whiteRatio });
-
-    // 实时重算整局最大转折点（相邻两次评估波动绝对值最大的半步）
+  private recomputeTurningPointFromRecords(): void {
     let maxSwing = 0;
     let bestPly = -1;
     let bestSignedSwing = 0;
@@ -591,7 +645,20 @@ struct Index {
       this.turningPointPly = bestPly;
       const sign = bestSignedSwing >= 0 ? '+' : '-';
       this.turningPointSwingLabel = `${sign}${(Math.abs(bestSignedSwing) / 100.0).toFixed(1)}`;
+    } else {
+      this.turningPointPly = -1;
+      this.turningPointSwingLabel = '';
     }
+  }
+
+  private recordPlyEvalAndCheckCoach(ply: number, whiteCp: number, whiteRatio: number): void {
+    // 截断因悔棋失效的后续评估记录，并追加当前半步评估
+    const nextRecords = this.plyEvalRecords.filter((rec: PlyEvalRecord) => rec.ply < ply);
+    nextRecords.push({ ply: ply, whiteCp: whiteCp, whiteRatio: whiteRatio });
+    this.plyEvalRecords = nextRecords;
+
+    // 实时重算整局最大转折点（相邻两次评估波动绝对值最大的半步）
+    this.recomputeTurningPointFromRecords();
 
     // 恶手刹停（Blunder Brake）与妙手定格判定
     const humanSign = this.humanColor === 'w' ? 1 : -1;
@@ -637,22 +704,23 @@ struct Index {
     this.dismissCoachBanner();
     this.handleUndo();
     if (showBestMove && !this.isMatchEnded()) {
-      setTimeout(() => {
+      this.clearBlunderHintTimer();
+      this.blunderHintTimer = setTimeout(() => {
+        this.blunderHintTimer = -1;
         this.requestHint();
       }, 80);
     }
   }
 
   /**
-   * 终局卡内绘制整局胜势曲线（标注白黑胜率走向与最大转折手）
+   * 终局卡 / 赛后报告内绘制整局胜势曲线（标注白黑胜率走向与最大转折手）
    */
-  private drawEvalSparkline(): void {
-    const w = this.sparklineCtx.width;
-    const h = this.sparklineCtx.height;
+  private drawEvalSparkline(ctx: CanvasRenderingContext2D): void {
+    const w = ctx.width;
+    const h = ctx.height;
     if (w <= 0 || h <= 0 || this.plyEvalRecords.length < 2) {
       return;
     }
-    const ctx = this.sparklineCtx;
     ctx.clearRect(0, 0, w, h);
 
     const padX = 8;
@@ -735,7 +803,8 @@ struct Index {
   }
 
   private getTimeControl(): TimeControlPreset {
-    return TIME_CONTROL_PRESETS[this.selectedTimeControlIdx];
+    const safeIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, this.selectedTimeControlIdx));
+    return TIME_CONTROL_PRESETS[safeIdx];
   }
 
   private isClockEnabled(): boolean {
@@ -743,8 +812,9 @@ struct Index {
   }
 
   private isMatchEnded(): boolean {
+    const statusOver = this.gameStatus !== 'playing' && this.gameStatus !== 'check';
     return (
-      this.engine.isGameOver() ||
+      statusOver ||
       this.timeoutLoser !== undefined ||
       this.resignLoser !== undefined ||
       this.agreedDraw ||
@@ -752,9 +822,9 @@ struct Index {
     );
   }
 
-  private startClock(): void {
+  private startClock(forceStart: boolean = false): void {
     this.stopClock();
-    if (!this.isClockEnabled()) {
+    if (!forceStart && !this.isClockEnabled()) {
       return;
     }
     this.lastClockTickMs = Date.now();
@@ -764,8 +834,10 @@ struct Index {
       const delta = Math.min(1000, Math.max(0, now - this.lastClockTickMs));
       this.lastClockTickMs = now;
       if (
+        this.isAppInBackground ||
         this.currentScreen !== 'game' ||
         this.isMatchEnded() ||
+        this.pendingPromotionMoves.length > 0 ||
         this.showSettingsSheet ||
         this.showSettingsPage ||
         this.showPuzzleBrowser ||
@@ -825,12 +897,25 @@ struct Index {
     }
   }
 
+  private clearInteractiveMatchOverlays(): void {
+    this.pendingPromotionMoves = [];
+    this.selectedSquare = undefined;
+    this.legalTargets = [];
+    this.hintMove = undefined;
+    this.dismissCoachBanner();
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showSettingsSheet = false;
+  }
+
   private handleTimeout(loser: PieceColor): void {
     this.timeoutLoser = loser;
     this.stopClock();
     this.cancelAllEngineTasks();
+    this.clearInteractiveMatchOverlays();
     gameSessionService.clearSession();
     this.recordAiOutcomeIfNeeded();
+    this.boardVersion++;
     this.showResultSheet = true;
   }
 
@@ -890,8 +975,9 @@ struct Index {
   }
 
   private startDailyPuzzle(): void {
+    this.dailyPuzzle = lichessPuzzleService.getCurrentDailyPuzzle();
     this.isDailyPuzzleRun = true;
-    this.launchPuzzleInstance(this.dailyPuzzle, this.currentPuzzleIdx);
+    this.launchPuzzleInstance(this.dailyPuzzle, -1);
   }
 
   private startPuzzle(idx: number): void {
@@ -964,8 +1050,10 @@ struct Index {
     lichessPuzzleService.syncLichessDailyPuzzle().then((daily: ChessPuzzle | undefined) => {
       if (daily) {
         this.dailyPuzzle = daily;
+        return lichessPuzzleService.syncExtraLichessPuzzles(5);
       }
-      return lichessPuzzleService.syncExtraLichessPuzzles(5);
+      // 每日一题网络不可达时直接跳过批量拉取，避免连续超时卡顿
+      return 0;
     }).then((added: number) => {
       this.allPuzzles = lichessPuzzleService.getAllPuzzles();
       this.isSyncingLichess = false;
@@ -983,10 +1071,15 @@ struct Index {
   }
 
   private enterReplayAt(ply: number): void {
-    if (this.moveHistory.length === 0) {
+    if (this.moveHistory.length === 0 || this.pendingPromotionMoves.length > 0) {
       return;
     }
-    this.cancelPendingHint();
+    // 若 AI 正在思考，先安全中止引擎搜索，待退出复盘时自动续算，避免盘面与复盘快照错位
+    if (this.isAiThinking) {
+      this.cancelAllEngineTasks();
+    } else {
+      this.cancelPendingHint();
+    }
     const clamped = Math.max(0, Math.min(ply, this.moveHistory.length));
     this.replayPly = clamped;
     this.selectedSquare = undefined;
@@ -1024,10 +1117,20 @@ struct Index {
     if (this.replayPly < 0) {
       return;
     }
+    // 退出复盘时中止尚未完成的赛后分析，避免陈旧分析报告在中盘突然弹出
+    if (this.isAnalyzingGame) {
+      this.analysisRunToken++;
+      this.isAnalyzingGame = false;
+      stockfishService.stopSearch();
+    }
     this.replayPly = -1;
     this.hintMove = undefined;
     this.moveAnimSeq = 0;
-    this.syncFromEngine();
+    this.syncFromEngine(false);
+    // 若之前因进入复盘或分析中止了 AI 回合，退出复盘后自动恢复 AI 思考，杜绝死锁
+    if (this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== this.humanColor) {
+      this.triggerAiMove(320, 0);
+    }
   }
 
   private syncStatusBarColor(): void {
@@ -1100,7 +1203,8 @@ struct Index {
     const maxByWidth = widthVp - 8;
     const reservedHeight = this.getTopSafeVp() + this.getBottomSafeVp() + 258;
     const maxByHeight = heightVp - reservedHeight;
-    const clamped = Math.max(264, Math.min(maxByWidth, maxByHeight, 640));
+    const minFloor = maxByHeight < 264 ? 184 : 264;
+    const clamped = Math.max(minFloor, Math.min(maxByWidth, maxByHeight, 640));
     return Math.floor(clamped / 8) * 8;
   }
 
@@ -1115,10 +1219,11 @@ struct Index {
   }
 
   private getCurrentPreset(): AiDifficultyPreset {
-    return AI_DIFFICULTY_PRESETS[this.selectedDifficultyIdx];
+    const safeIdx = Math.max(0, Math.min(AI_DIFFICULTY_PRESETS.length - 1, this.selectedDifficultyIdx));
+    return AI_DIFFICULTY_PRESETS[safeIdx];
   }
 
-  private syncFromEngine(): void {
+  private syncFromEngine(showGameOverModal: boolean = true): void {
     this.boardMatrix = this.engine.getBoardSnapshot();
     this.currentTurn = this.engine.getTurn();
     this.moveNumber = this.engine.getFullMoveNumber();
@@ -1139,13 +1244,21 @@ struct Index {
 
     if (this.gameMode !== 'puzzle' && this.engine.isGameOver()) {
       this.stopClock();
+      this.dismissCoachBanner();
+      this.pendingPromotionMoves = [];
       gameSessionService.clearSession();
       this.recordAiOutcomeIfNeeded();
-      this.showResultSheet = true;
+      if (showGameOverModal) {
+        this.showResultSheet = true;
+      }
     }
     this.boardVersion++;
 
-    setTimeout(() => {
+    if (this.moveScrollTimer !== -1) {
+      clearTimeout(this.moveScrollTimer);
+    }
+    this.moveScrollTimer = setTimeout(() => {
+      this.moveScrollTimer = -1;
       try {
         this.moveListScroller.scrollEdge(Edge.End);
       } catch (_err) {
@@ -1154,15 +1267,13 @@ struct Index {
     }, 40);
   }
 
-  private startMatch(mode: GameMode, keepSettingsOpen: boolean = false): void {
+  private startMatch(mode: GameMode, keepSettingsOpen: boolean = false, overrideHumanColor?: PieceColor): void {
     if (mode === 'puzzle') {
-      if (this.isDailyPuzzleRun) {
-        this.startDailyPuzzle();
-      } else {
-        this.startPuzzle(this.currentPuzzleIdx);
-      }
+      // 重试当前正在作答的题目，防止联网同步刷新 dailyPuzzle 后中途换题
+      this.launchPuzzleInstance(this.activePuzzle, this.currentPuzzleIdx);
       return;
     }
+    const effectiveHumanColor: PieceColor = overrideHumanColor ?? this.humanColor;
     this.cancelAllEngineTasks();
     stockfishService.startNewGame();
     gameSessionService.clearSession();
@@ -1207,13 +1318,13 @@ struct Index {
       this.startClock();
     }
 
-    this.boardFlipped = (mode === 'ai' && this.humanColor === 'b');
+    this.boardFlipped = (mode === 'ai' && effectiveHumanColor === 'b');
     this.moveAnimSeq = 0;
     this.currentScreen = 'game';
     this.syncStatusBarColor();
     this.syncFromEngine();
 
-    if (mode === 'ai' && this.humanColor === 'b') {
+    if (mode === 'ai' && effectiveHumanColor === 'b') {
       this.triggerAiMove(360);
     }
   }
@@ -1290,6 +1401,10 @@ struct Index {
   }
 
   private selectPromotion(kind: PieceKind): void {
+    if (this.isMatchEnded() || this.replayPly >= 0) {
+      this.pendingPromotionMoves = [];
+      return;
+    }
     const chosen = this.pendingPromotionMoves.find((m: ChessMove) => m.promotion === kind);
     this.pendingPromotionMoves = [];
     if (chosen) {
@@ -1320,8 +1435,12 @@ struct Index {
         expectedBestSan = this.previewSanForUci(expectedUci);
       }
     }
-    // 落子瞬间立即作废并复位正在计算中的提示请求（修复提示按钮永久失效 & 双人模式旧箭头画到新局面）
+    // 落子瞬间立即作废并复位正在计算中的提示与赛后分析请求
     this.cancelPendingHint();
+    if (this.isAnalyzingGame) {
+      this.analysisRunToken++;
+      this.isAnalyzingGame = false;
+    }
     this.dismissCoachBanner();
     this.clearStripNotice();
     this.selectedSquare = undefined;
@@ -1337,7 +1456,9 @@ struct Index {
       return;
     }
 
-    this.applyClockIncrement(movedColor);
+    if (!this.isMatchEnded()) {
+      this.applyClockIncrement(movedColor);
+    }
     this.persistCurrentGameSession(true);
 
     if (this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.getTurn() !== this.humanColor) {
@@ -1350,13 +1471,21 @@ struct Index {
     this.puzzleFeedbackIsError = false;
     this.puzzleFeedbackText = headlineText;
     this.isPuzzleBusy = false;
-    chessStatsService.markPuzzleSolved(puzzle.id);
     if (this.isDailyPuzzleRun) {
       chessStatsService.markDailyPuzzleSolved(getTodayDateKey());
+      // 若为离线映射到内置题库的每日一题，同步标记其原题 ID 为已破
+      const match = /^daily_\d{4}-\d{2}-\d{2}_(.+)$/.exec(puzzle.id);
+      if (match && match[1]) {
+        chessStatsService.markPuzzleSolved(match[1]);
+      }
+    } else {
+      chessStatsService.markPuzzleSolved(puzzle.id);
     }
     this.clearPuzzleTimer();
     this.puzzleTimer = setTimeout(() => {
-      this.showResultSheet = true;
+      if (this.currentScreen === 'game' && this.gameMode === 'puzzle' && !this.showPuzzleBrowser) {
+        this.showResultSheet = true;
+      }
     }, 560);
   }
 
@@ -1391,20 +1520,22 @@ struct Index {
       this.clearPuzzleTimer();
       this.puzzleTimer = setTimeout(() => {
         this.isPuzzleBusy = false;
-        const replyMove = this.engine.findLegalMoveByUci(replyUci);
+        const replyMove = this.engine.findLegalMoveByUci(replyUci) ?? this.engine.pickHeuristicFallbackMove();
         if (replyMove) {
           this.engine.makeMove(replyMove);
           this.puzzleStep++;
           this.moveAnimSeq++;
           this.syncFromEngine();
           this.puzzleFeedbackText = '继续找出最佳续着！';
+        } else {
+          this.syncFromEngine();
         }
       }, 520);
       return;
     }
 
-    // 3. 开启「仅最优解」严格模式时：提示并撤回重试
-    if (this.puzzleStrictBestMove) {
+    // 3. 仍在主线且开启「仅最优解」严格模式时：提示并撤回重试（已走入自由分支后绝不锁死）
+    if (!this.puzzleDiverged && this.puzzleStrictBestMove) {
       this.puzzleFeedbackIsError = true;
       this.puzzleFeedbackText = this.puzzleHintEnabled
         ? '✕ 并非标准最优解，已撤回（可点提示或切自由破局）'
@@ -1519,9 +1650,24 @@ struct Index {
         }
       }, 260);
     }).catch(() => {
-      if (token === this.puzzleSearchToken) {
-        this.isPuzzleBusy = false;
+      if (
+        token !== this.puzzleSearchToken ||
+        this.currentScreen !== 'game' ||
+        this.gameMode !== 'puzzle' ||
+        this.engine.toFen() !== fenAfterPlayer
+      ) {
+        return;
+      }
+      // 引擎异常时由本地战术启发式兜底应着，确保轮次可靠回到玩家方，绝不锁死棋盘
+      this.isPuzzleBusy = false;
+      const fallbackReply = this.engine.pickHeuristicFallbackMove();
+      if (fallbackReply) {
+        this.engine.makeMove(fallbackReply);
+        this.moveAnimSeq++;
+        this.syncFromEngine();
         this.puzzleFeedbackText = '自由破局 · 轮到你继续行棋';
+      } else {
+        this.syncFromEngine();
       }
     });
   }
@@ -1627,15 +1773,24 @@ struct Index {
         token !== this.aiSearchToken ||
         this.currentScreen !== 'game' ||
         this.gameMode !== 'ai' ||
+        this.replayPly >= 0 ||
         this.isMatchEnded() ||
         this.engine.toFen() !== fen
       ) {
+        if (token === this.aiSearchToken) {
+          this.isAiThinking = false;
+        }
         return;
       }
       if (retryCount < 2) {
         this.aiRetryTimer = setTimeout(() => {
           this.aiRetryTimer = -1;
-          if (token === this.aiSearchToken && this.engine.toFen() === fen && !this.isMatchEnded()) {
+          if (
+            token === this.aiSearchToken &&
+            this.replayPly < 0 &&
+            this.engine.toFen() === fen &&
+            !this.isMatchEnded()
+          ) {
             this.triggerAiMove(180, retryCount + 1);
           }
         }, 160);
@@ -1649,7 +1804,9 @@ struct Index {
         this.engine.makeMove(fallbackMove);
         this.moveAnimSeq++;
         this.syncFromEngine();
-        this.applyClockIncrement(aiColor);
+        if (!this.isMatchEnded()) {
+          this.applyClockIncrement(aiColor);
+        }
         this.persistCurrentGameSession(true);
       }
     };
@@ -1666,6 +1823,7 @@ struct Index {
           token !== this.aiSearchToken ||
           this.currentScreen !== 'game' ||
           this.gameMode !== 'ai' ||
+          this.replayPly >= 0 ||
           this.isMatchEnded() ||
           this.engine.toFen() !== fen
         ) {
@@ -1695,7 +1853,9 @@ struct Index {
         this.engine.makeMove(legalMove);
         this.moveAnimSeq++;
         this.syncFromEngine();
-        this.applyClockIncrement(aiColor);
+        if (!this.isMatchEnded()) {
+          this.applyClockIncrement(aiColor);
+        }
         this.persistCurrentGameSession(true);
       };
 
@@ -1766,8 +1926,31 @@ struct Index {
     });
   }
 
+  private rollbackEvalRecordsToPly(targetPly: number): void {
+    const trimmed = this.plyEvalRecords.filter((rec: PlyEvalRecord) => rec.ply <= targetPly);
+    this.plyEvalRecords = trimmed.length > 0 ? trimmed : [{ ply: 0, whiteCp: 0, whiteRatio: 0.5 }];
+    const latest = this.plyEvalRecords[this.plyEvalRecords.length - 1];
+    this.evalWhiteCp = latest.whiteCp;
+    this.evalWhiteRatio = latest.whiteRatio;
+    if (targetPly === 0 || this.plyEvalRecords.length <= 1) {
+      this.evalLabel = '0.0';
+      this.evalDepth = 0;
+    } else if (Math.abs(latest.whiteCp) >= 9500) {
+      this.evalLabel = latest.whiteCp > 0 ? '+M' : '-M';
+    } else {
+      const pawns = latest.whiteCp / 100.0;
+      this.evalLabel = `${pawns > 0.05 ? '+' : ''}${pawns.toFixed(1)}`;
+    }
+    const humanSign = this.humanColor === 'w' ? 1 : -1;
+    this.lastHumanEvalCp = latest.whiteCp * humanSign;
+    this.recomputeTurningPointFromRecords();
+    if (this.lastAiDrawOfferPly > targetPly) {
+      this.lastAiDrawOfferPly = -10;
+    }
+  }
+
   private handleUndo(): void {
-    if (!this.engine.canUndo()) {
+    if (!this.engine.canUndo() || this.isMatchEnded() || this.replayPly >= 0) {
       return;
     }
     this.cancelAllEngineTasks();
@@ -1788,6 +1971,7 @@ struct Index {
         this.engine.undoMove();
       }
       this.syncFromEngine();
+      this.rollbackEvalRecordsToPly(this.moveHistory.length);
       this.persistCurrentGameSession(true);
       if (this.engine.getTurn() !== this.humanColor && !this.engine.isGameOver()) {
         this.triggerAiMove(320, 0);
@@ -1795,6 +1979,7 @@ struct Index {
     } else {
       this.engine.undoMove();
       this.syncFromEngine();
+      this.rollbackEvalRecordsToPly(this.moveHistory.length);
       this.persistCurrentGameSession(true);
     }
   }
@@ -1805,15 +1990,14 @@ struct Index {
     if (this.gameMode === 'puzzle' || this.isMatchEnded()) {
       return;
     }
-    this.showMatchActionsSheet = false;
-    this.showSettingsSheet = false;
-    this.showDrawOfferDialog = false;
     this.cancelAllEngineTasks();
     this.stopClock();
+    this.clearInteractiveMatchOverlays();
     this.resignLoser = this.gameMode === 'ai' ? this.humanColor : this.currentTurn;
     gameSessionService.clearSession();
     this.recordAiOutcomeIfNeeded();
     feedbackService.tap();
+    this.boardVersion++;
     this.showResultSheet = true;
   }
 
@@ -1830,6 +2014,11 @@ struct Index {
       return;
     }
 
+    if (this.isAiThinking) {
+      this.showStripNotice('请等待 Stockfish 落子后再提和', 2400, false);
+      return;
+    }
+
     // 人机模式：根据当前局面优势与 AI 难度评估是否接受提和
     if (this.moveHistory.length < 6) {
       this.showStripNotice('开局尚早（需满 3 回合），Stockfish 希望继续较量', 2800, false);
@@ -1842,7 +2031,7 @@ struct Index {
     this.lastAiDrawOfferPly = this.moveHistory.length;
 
     const decideWithWhiteCp = (whiteCp: number): void => {
-      if (this.isMatchEnded() || this.gameMode !== 'ai') {
+      if (this.currentScreen !== 'game' || this.isMatchEnded() || this.gameMode !== 'ai') {
         return;
       }
       const aiSign = this.humanColor === 'w' ? -1 : 1;
@@ -1856,10 +2045,12 @@ struct Index {
       if (accept) {
         this.cancelAllEngineTasks();
         this.stopClock();
+        this.clearInteractiveMatchOverlays();
         this.agreedDraw = true;
         gameSessionService.clearSession();
         this.recordAiOutcomeIfNeeded();
         this.showStripNotice('Stockfish 接受了你的提和，双方握手言和', 2600, true);
+        this.boardVersion++;
         this.showResultSheet = true;
       } else {
         this.showStripNotice('Stockfish 婉拒提和：当前局面仍具争胜机会', 3000, false);
@@ -1871,27 +2062,38 @@ struct Index {
       return;
     }
 
-    // 若尚未有过引擎评分，快速推演一次再作决定
+    // 若尚未有过引擎评分，快速推演一次再作决定（附独立取消令牌）
+    const token = ++this.drawOfferToken;
     this.isEvaluatingDrawOffer = true;
     const fen = this.engine.toFen();
     stockfishService.evaluatePositionQuick(fen, 8, 220).then((res) => {
+      if (token !== this.drawOfferToken) {
+        return;
+      }
       this.isEvaluatingDrawOffer = false;
-      if (this.engine.toFen() === fen) {
-        decideWithWhiteCp(res.ok ? res.evalWhiteCp : 0);
+      if (this.currentScreen === 'game' && this.gameMode === 'ai' && !this.isMatchEnded() && this.engine.toFen() === fen) {
+        if (res.ok) {
+          decideWithWhiteCp(res.evalWhiteCp);
+        } else {
+          this.showStripNotice('局面评估暂未完成，请稍后再提和', 2400, false);
+        }
       }
     }).catch(() => {
-      this.isEvaluatingDrawOffer = false;
-      decideWithWhiteCp(0);
+      if (token === this.drawOfferToken) {
+        this.isEvaluatingDrawOffer = false;
+        this.showStripNotice('局面评估暂未完成，请稍后再提和', 2400, false);
+      }
     });
   }
 
   private acceptLocalDrawOffer(): void {
-    this.showDrawOfferDialog = false;
     this.cancelAllEngineTasks();
     this.stopClock();
+    this.clearInteractiveMatchOverlays();
     this.agreedDraw = true;
     gameSessionService.clearSession();
     feedbackService.tap();
+    this.boardVersion++;
     this.showResultSheet = true;
   }
 
@@ -1968,8 +2170,14 @@ struct Index {
         this.pgnFeedbackText = '当前环境不支持导出文件，已建议复制剪贴板';
         return;
       }
-      savePgnToFile(hostCtx, this.pgnPreviewText).then((ok: boolean) => {
-        this.pgnFeedbackText = ok ? '✓ 已保存为 .pgn 棋谱文件' : '已取消保存';
+      savePgnToFile(hostCtx, this.pgnPreviewText).then((outcome: PgnSaveOutcome) => {
+        if (outcome === 'saved') {
+          this.pgnFeedbackText = '✓ 已保存为 .pgn 棋谱文件';
+        } else if (outcome === 'cancelled') {
+          this.pgnFeedbackText = '已取消保存';
+        } else {
+          this.pgnFeedbackText = '导出文件失败，可直接复制 PGN';
+        }
       });
     } catch (_err) {
       this.pgnFeedbackText = '导出文件失败，可直接复制 PGN';
@@ -2048,9 +2256,7 @@ struct Index {
       }
       this.showResultSheet = false;
       this.showAnalysisSummarySheet = true;
-      setTimeout(() => {
-        this.drawEvalSparkline();
-      }, 60);
+      this.scheduleSparklineRedraw();
     }).catch(() => {
       if (runToken === this.analysisRunToken) {
         this.isAnalyzingGame = false;
@@ -2135,6 +2341,7 @@ struct Index {
     } else if (actionId === 'puzzle_hint') {
       this.requestPuzzleHint();
     } else if (actionId === 'puzzles') {
+      this.clearPuzzleTimer();
       this.showPuzzleBrowser = true;
     } else if (actionId === 'next_puzzle') {
       this.startPuzzle(this.currentPuzzleIdx + 1);
@@ -2166,7 +2373,7 @@ struct Index {
       ];
     }
     if (this.gameMode === 'puzzle') {
-      const canPuzzleUndo = this.engine.canUndo() && !this.puzzleSolvedCurrent;
+      const canPuzzleUndo = this.moveHistory.length > 0 && !this.puzzleSolvedCurrent;
       const items: GlassDockAction[] = [
         { id: 'puzzles', symbol: '▤', label: '选题' },
         { id: 'puzzle_undo', symbol: '↶', label: '悔棋', disabled: !canPuzzleUndo }
@@ -2184,7 +2391,7 @@ struct Index {
       items.push({ id: 'next_puzzle', symbol: '▸', label: '下一题', active: this.puzzleSolvedCurrent });
       return items;
     }
-    const canUndo = this.engine.canUndo() && !this.isHintLoading && !this.isMatchEnded();
+    const canUndo = this.moveHistory.length > 0 && !this.isHintLoading && !this.isMatchEnded();
     if (this.gameMode === 'ai') {
       return [
         { id: 'undo', symbol: '↶', label: '悔棋', disabled: !canUndo },
@@ -2193,7 +2400,7 @@ struct Index {
           symbol: this.isHintLoading ? '◌' : '✦',
           label: this.isHintLoading ? '推演' : '提示',
           active: this.hintMove !== undefined,
-          disabled: this.isAiThinking || this.isMatchEnded()
+          disabled: this.isAiThinking || this.isHintLoading || this.isMatchEnded()
         },
         {
           id: 'match_actions',
@@ -2216,7 +2423,7 @@ struct Index {
       },
       {
         id: 'match_actions',
-        symbol: '🏳',
+        symbol: '⚑',
         label: '和/认输',
         active: this.showMatchActionsSheet
       },
@@ -2231,7 +2438,7 @@ struct Index {
     }
     if (this.gameMode === 'puzzle') {
       return this.puzzleSolvedCurrent
-        ? (this.engine.getGameStatus() === 'checkmate' ? '绝杀通关' : '战术破解')
+        ? (this.gameStatus === 'checkmate' ? '绝杀通关' : '战术破解')
         : this.getCurrentPuzzle().title;
     }
     if (this.agreedDraw) {
@@ -2269,7 +2476,7 @@ struct Index {
 
   private getGameOverHeadline(): string {
     if (this.gameMode === 'puzzle' && this.puzzleSolvedCurrent) {
-      return this.engine.getGameStatus() === 'checkmate' ? '绝杀通关' : '战术破解';
+      return this.gameStatus === 'checkmate' ? '绝杀通关' : '战术破解';
     }
     if (this.agreedDraw) {
       return '协议和棋';
@@ -2721,41 +2928,64 @@ struct Index {
         // 若存在未完对局，显示轻盈悬浮「继续上一局」高透光学玻璃条（无未完局时不占任何高度）
         if (this.hasSavedGame && this.savedGameSummary.length > 0) {
           Stack({ alignContent: Alignment.Center }) {
-            Row({ space: 10 }) {
-              Text('▸')
-                .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
-
-              Column({ space: 1 }) {
-                Text('继续上一局')
-                  .fontSize(13.5)
+            Row({ space: 6 }) {
+              Row({ space: 10 }) {
+                Text('▸')
+                  .fontSize(13)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(this.t().inkPrimary)
-                Text(this.savedGameSummary)
-                  .fontSize(10.5)
+                  .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
+
+                Column({ space: 1 }) {
+                  Text('继续上一局')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.t().inkPrimary)
+                  Text(this.savedGameSummary)
+                    .fontSize(10.5)
+                    .fontColor(this.t().inkMuted)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Text('续战 →')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+              }
+              .layoutWeight(1)
+              .height('100%')
+              .alignItems(VerticalAlign.Center)
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  this.resumeBtnPressed = true;
+                  feedbackService.tap();
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.resumeBtnPressed = false;
+                }
+              })
+              .onClick(() => {
+                this.resumeSavedGame(false);
+              })
+
+              Row() {
+                Text('✕')
+                  .fontSize(12)
                   .fontColor(this.t().inkMuted)
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Text('续战 →')
-                .fontSize(12)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
-
-              Text('✕')
-                .fontSize(12)
-                .fontColor(this.t().inkMuted)
-                .padding({ left: 6, right: 2, top: 4, bottom: 4 })
-                .onClick(() => {
-                  feedbackService.tap();
-                  gameSessionService.clearSession();
-                })
+              .width(36)
+              .height(36)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(AtelierMetrics.PILL_RADIUS)
+              .onClick(() => {
+                feedbackService.tap();
+                gameSessionService.clearSession();
+              })
             }
             .width('100%')
             .height(46)
-            .padding({ left: 18, right: 14 })
+            .padding({ left: 18, right: 6 })
             .borderRadius(AtelierMetrics.PILL_RADIUS)
             .backgroundEffect({
               radius: glassBlurRadius(false, this.t().isDark),
@@ -2779,17 +3009,6 @@ struct Index {
           .animation({
             duration: this.resumeBtnPressed ? AtelierMetrics.GLASS_PRESS_MS : AtelierMetrics.GLASS_SPRING_MS,
             curve: this.resumeBtnPressed ? Curve.EaseOut : curves.springMotion(0.38, 0.74)
-          })
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) {
-              this.resumeBtnPressed = true;
-              feedbackService.tap();
-            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              this.resumeBtnPressed = false;
-            }
-          })
-          .onClick(() => {
-            this.resumeSavedGame(false);
           })
         }
 
@@ -2843,6 +3062,7 @@ struct Index {
               specularWidth: '62%',
               causticWidth: '44%'
             })
+              .hitTestBehavior(HitTestMode.None)
           }
           .layoutWeight(1)
           .height(54)
@@ -2876,7 +3096,7 @@ struct Index {
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.t().inkPrimary)
-                Text(`已破 ${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${this.allPuzzles.length}`)
+                Text(`已破 ${this.getCatalogSolvedCount()} / ${this.allPuzzles.length}`)
                   .fontSize(10.5)
                   .fontColor(this.t().inkMuted)
               }
@@ -2901,6 +3121,7 @@ struct Index {
               specularWidth: '62%',
               causticWidth: '44%'
             })
+              .hitTestBehavior(HitTestMode.None)
           }
           .layoutWeight(1)
           .height(54)
@@ -2926,15 +3147,10 @@ struct Index {
         Text('FIDE FULL RULES  ·  NATIVE C++ NAPI')
           .fontSize(10.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.t().isDark ? this.t().inkSubtle : 'rgba(246, 244, 238, 0.84)')
+          .fontColor(this.t().isDark ? this.t().inkSubtle : this.t().inkMuted)
           .letterSpacing(1.8)
           .width('100%')
           .textAlign(TextAlign.Center)
-          .textShadow(
-            this.t().isDark
-              ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-              : { radius: 8, color: 'rgba(16, 20, 18, 0.42)', offsetX: 0, offsetY: 1 }
-          )
           .margin({ top: 6 })
       }
       .width('100%')
@@ -3184,6 +3400,8 @@ struct Index {
                     : `#${this.moveNumber}`))
             )
               .fontSize(12)
+              .minFontSize(9)
+              .maxLines(1)
               .fontWeight(FontWeight.Bold)
               .fontColor(
                 (this.gameMode === 'ai' && this.replayPly < 0 && this.evalWhiteCp * (this.humanColor === 'w' ? 1 : -1) <= -160)
@@ -3193,6 +3411,7 @@ struct Index {
           }
           .width('100%')
           .height(34)
+          .padding({ left: 6, right: 6 })
           .justifyContent(FlexAlign.Center)
           .borderRadius(AtelierMetrics.PILL_RADIUS)
           .backgroundEffect({
@@ -3211,7 +3430,7 @@ struct Index {
           })
             .hitTestBehavior(HitTestMode.None)
         }
-        .width(66)
+        .constraintSize({ minWidth: 66 })
         .height(34)
         .onClick(() => {
           if (this.gameMode === 'puzzle' && this.replayPly < 0) {
@@ -3220,7 +3439,9 @@ struct Index {
             appSettingsService.setPuzzleStrictBestMove(nextStrict);
             this.showStripNotice(
               nextStrict
-                ? '已切「仅最优解」· 仅接受标准答案，走偏将撤回'
+                ? (this.puzzleDiverged
+                  ? '已切「仅最优解」· 点「重试」回到主线生效'
+                  : '已切「仅最优解」· 仅接受标准答案，走偏将撤回')
                 : '已切「自由破局」· 任意合理走法均可继续由引擎应战',
               3200,
               true
@@ -3240,11 +3461,11 @@ struct Index {
       // 2. 上方棋手信息条
       this.PlayerQuietRow(true)
 
-      // 3. 人机模式极细胜势光丝
+      // 3. 人机模式极细胜势光丝（执黑时自动镜像，保持左侧始终代表玩家胜率）
       if (this.gameMode === 'ai') {
         Row() {
           Row()
-            .width(`${Math.round(this.evalWhiteRatio * 100)}%`)
+            .width(`${Math.round(Math.max(0.02, Math.min(0.98, Number.isFinite(this.evalWhiteRatio) ? (this.humanColor === 'w' ? this.evalWhiteRatio : 1 - this.evalWhiteRatio) : 0.5)) * 100)}%`)
             .height('100%')
             .backgroundColor(this.t().accent)
             .borderRadius(2)
@@ -3451,7 +3672,7 @@ struct Index {
                     this.enterReplayAt(idx + 1);
                   })
                 }
-              }, (rec: MoveRecord, idx: number) => `${this.themeMode}_${this.replayPly}_${this.analysisReport ? 'a' : 'n'}_${idx}_${rec.uci}`)
+              }, (rec: MoveRecord, idx: number) => `mv_${idx}_${rec.uci}`)
             }
             .listDirection(Axis.Horizontal)
             .scrollBar(BarState.Off)
@@ -3539,6 +3760,7 @@ struct Index {
           .fontColor(this.t().inkMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
 
         if (this.getStripColor(isTopStrip) === 'w' && this.materialSummary.whiteAdvantage > 0) {
           Text(`+${this.materialSummary.whiteAdvantage}`)
@@ -3665,7 +3887,9 @@ struct Index {
       .width('86%')
       .constraintSize({ maxWidth: 360 })
       .rotate({
-        angle: (this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face' && this.currentTurn === 'b')
+        angle: (this.gameMode === 'local' &&
+          this.tabletopOrientation === 'face_to_face' &&
+          this.currentTurn === (this.boardFlipped ? 'w' : 'b'))
           ? 180
           : 0
       })
@@ -3701,7 +3925,8 @@ struct Index {
           padV: 18,
           isSheet: true
         }) {
-          Column({ space: 16 }) {
+          Scroll() {
+            Column({ space: 16 }) {
             Row()
               .width(38)
               .height(4)
@@ -3780,7 +4005,7 @@ struct Index {
                 onSelect: (idx: number) => {
                   const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
                   if (targetMode !== this.gameMode) {
-                    this.startMatch(targetMode, true);
+                    this.startMatch(targetMode, false);
                   }
                 }
               })
@@ -3867,8 +4092,9 @@ struct Index {
                     fontSizeVp: 13,
                     themeMode: this.themeMode,
                     onAction: () => {
-                      appSettingsService.setHumanColor(this.humanColor === 'w' ? 'b' : 'w');
-                      this.startMatch('ai');
+                      const nextColor: PieceColor = this.humanColor === 'w' ? 'b' : 'w';
+                      appSettingsService.setHumanColor(nextColor);
+                      this.startMatch('ai', false, nextColor);
                     }
                   })
                 }
@@ -3973,9 +4199,14 @@ struct Index {
               })
             }
             .width('100%')
+            }
+            .width('100%')
+            .padding({ bottom: 4 })
           }
           .width('100%')
-          .padding({ bottom: 4 })
+          .constraintSize({ maxHeight: '78%' })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
       }
       .width('92%')
@@ -4012,7 +4243,8 @@ struct Index {
           padV: 26,
           isSheet: true
         }) {
-          Column({ space: 14 }) {
+          Scroll() {
+            Column({ space: 14 }) {
             Text('FINALE  ·  终局')
               .fontSize(11)
               .fontWeight(FontWeight.Bold)
@@ -4033,16 +4265,16 @@ struct Index {
             // 人机 / 全盘分析终局专属：整局胜势曲线 + 准确率摘要
             if (this.gameMode !== 'puzzle' && this.plyEvalRecords.length >= 3) {
               Column({ space: 6 }) {
-                Canvas(this.sparklineCtx)
+                Canvas(this.resultSparklineCtx)
                   .width('100%')
                   .height(62)
                   .borderRadius(12)
                   .backgroundColor(this.t().segmentTrackBg)
                   .onReady(() => {
-                    this.drawEvalSparkline();
+                    this.drawEvalSparkline(this.resultSparklineCtx);
                   })
                   .onAreaChange(() => {
-                    this.drawEvalSparkline();
+                    this.drawEvalSparkline(this.resultSparklineCtx);
                   })
 
                 if (this.analysisReport) {
@@ -4197,6 +4429,11 @@ struct Index {
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: '78%' })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
       }
       .width('84%')
@@ -4283,7 +4520,7 @@ struct Index {
               this.StatCell(`${this.statsTotalGames}`, '人机对局')
               this.StatCell(`${this.statsWins}`, '胜场')
               this.StatCell(`${this.statsBestStreak}`, '最高连胜')
-              this.StatCell(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)}/${this.allPuzzles.length}`, '残局通关')
+              this.StatCell(`${this.getCatalogSolvedCount()}/${this.allPuzzles.length}`, '残局通关')
             }
             .width('100%')
           }
@@ -4685,7 +4922,7 @@ struct Index {
 
         Blank()
 
-        Text(`${chessStatsService.getSolvedCount(this.statsSolvedPuzzlesCsv)} / ${this.allPuzzles.length}`)
+        Text(`${this.getCatalogSolvedCount()} / ${this.allPuzzles.length}`)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
@@ -4718,7 +4955,7 @@ struct Index {
               feedbackService.tap();
               this.selectedPuzzleCategory = tab.id;
             })
-        }, (tab: PuzzleCategoryTab) => `${this.themeMode}_cat_${tab.id}_${this.selectedPuzzleCategory === tab.id}`)
+        }, (tab: PuzzleCategoryTab) => `cat_${tab.id}`)
       }
       .width('100%')
       .justifyContent(FlexAlign.SpaceBetween)
@@ -4836,7 +5073,12 @@ struct Index {
                 })
                 .onClick(() => {
                   feedbackService.tap();
-                  appSettingsService.setPuzzleHintEnabled(!this.puzzleHintEnabled);
+                  const nextHint = !this.puzzleHintEnabled;
+                  appSettingsService.setPuzzleHintEnabled(nextHint);
+                  if (!nextHint) {
+                    this.cancelPendingHint();
+                    this.boardVersion++;
+                  }
                 })
               }
               .width('100%')
@@ -4879,7 +5121,7 @@ struct Index {
               chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv)
             )
           }
-        }, (puzzle: ChessPuzzle) => `${this.themeMode}_${this.selectedPuzzleCategory}_${puzzle.id}_${chessStatsService.isPuzzleSolved(puzzle.id, this.statsSolvedPuzzlesCsv) ? '1' : '0'}`)
+        }, (puzzle: ChessPuzzle) => `puz_${puzzle.id}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -4943,7 +5185,7 @@ struct Index {
           feedbackService.tap();
           appSettingsService.setBoardSkinId(skin.id);
         })
-      }, (skin: BoardSkinPreset) => `${this.themeMode}_bs_${skin.id}_${this.boardSkinId === skin.id}`)
+      }, (skin: BoardSkinPreset) => `bs_${skin.id}`)
     }
     .width('100%')
   }
@@ -4982,7 +5224,7 @@ struct Index {
           feedbackService.tap();
           appSettingsService.setPieceSkinId(skin.id);
         })
-      }, (skin: PieceSkinPreset) => `${this.themeMode}_ps_${skin.id}_${this.pieceSkinId === skin.id}`)
+      }, (skin: PieceSkinPreset) => `ps_${skin.id}`)
     }
     .width('100%')
   }
@@ -5172,7 +5414,9 @@ struct Index {
       .width('86%')
       .constraintSize({ maxWidth: 360 })
       .rotate({
-        angle: (this.gameMode === 'local' && this.tabletopOrientation === 'face_to_face' && this.drawOfferFromColor === 'w')
+        angle: (this.gameMode === 'local' &&
+          this.tabletopOrientation === 'face_to_face' &&
+          (this.drawOfferFromColor === 'w' ? 'b' : 'w') === (this.boardFlipped ? 'w' : 'b'))
           ? 180
           : 0
       })
@@ -5332,7 +5576,8 @@ struct Index {
             padV: 22,
             isSheet: true
           }) {
-            Column({ space: 12 }) {
+            Scroll() {
+              Column({ space: 12 }) {
               Row() {
                 Column({ space: 2 }) {
                   Text('POST-GAME ANALYSIS')
@@ -5397,14 +5642,17 @@ struct Index {
               }
               .width('100%')
 
-              // 高精度逐手胜势走势图
-              Canvas(this.sparklineCtx)
+              // 高精度逐手胜势走势图（独立 CanvasRenderingContext2D，避免与终局卡共用上下文导致空白）
+              Canvas(this.analysisSparklineCtx)
                 .width('100%')
                 .height(60)
                 .borderRadius(12)
                 .backgroundColor(this.t().segmentTrackBg)
                 .onReady(() => {
-                  this.drawEvalSparkline();
+                  this.drawEvalSparkline(this.analysisSparklineCtx);
+                })
+                .onAreaChange(() => {
+                  this.drawEvalSparkline(this.analysisSparklineCtx);
                 })
 
               // 逐手标注滚动清单（轻触任一步直达复盘并展示引擎推荐箭头）
@@ -5495,8 +5743,13 @@ struct Index {
                 .layoutWeight(1)
               }
               .width('100%')
+              }
+              .width('100%')
             }
             .width('100%')
+            .constraintSize({ maxHeight: '80%' })
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
           }
         }
         .width('90%')
@@ -5508,7 +5761,7 @@ struct Index {
   }
 
   /**
-   * 系统返回手势：优先关闭残局页/设置页/分析/PGN/提和/复盘/弹层，其次从对弈返回首页
+   * 系统返回手势：严格按照视觉层叠从顶到底依次关闭浮层，其次退出复盘或从对弈返回首页
    */
   onBackPress(): boolean {
     if (this.showPuzzleBrowser) {
@@ -5519,8 +5772,20 @@ struct Index {
       this.showSettingsPage = false;
       return true;
     }
-    if (this.pendingPromotionMoves.length > 0) {
-      this.pendingPromotionMoves = [];
+    if (this.showResultSheet) {
+      this.showResultSheet = false;
+      return true;
+    }
+    if (this.showSettingsSheet) {
+      this.showSettingsSheet = false;
+      return true;
+    }
+    if (this.showAnalysisSummarySheet) {
+      this.showAnalysisSummarySheet = false;
+      return true;
+    }
+    if (this.showPgnSheet) {
+      this.showPgnSheet = false;
       return true;
     }
     if (this.showDrawOfferDialog) {
@@ -5531,20 +5796,8 @@ struct Index {
       this.showMatchActionsSheet = false;
       return true;
     }
-    if (this.showPgnSheet) {
-      this.showPgnSheet = false;
-      return true;
-    }
-    if (this.showAnalysisSummarySheet) {
-      this.showAnalysisSummarySheet = false;
-      return true;
-    }
-    if (this.showSettingsSheet) {
-      this.showSettingsSheet = false;
-      return true;
-    }
-    if (this.showResultSheet) {
-      this.showResultSheet = false;
+    if (this.pendingPromotionMoves.length > 0) {
+      this.pendingPromotionMoves = [];
       return true;
     }
     if (this.replayPly >= 0) {

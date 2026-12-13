@@ -41,7 +41,7 @@ class ChessStatsService {
       this.prefStore = store;
       this.hydrateFromStore(store);
     } catch (_syncErr) {
-      preferences.getPreferences(context, STORE_NAME).then((store: preferences.Preferences) => {
+      preferences.getPreferences(context, { name: STORE_NAME }).then((store: preferences.Preferences) => {
         this.prefStore = store;
         this.hydrateFromStore(store);
       }).catch((err: Error) => {
@@ -105,12 +105,16 @@ class ChessStatsService {
   }
 
   markPuzzleSolved(puzzleId: string): void {
-    const csv = AppStorage.get<string>(KEY_SOLVED_PUZZLES) ?? '';
-    const list = csv.length > 0 ? csv.split(',') : [];
-    if (list.includes(puzzleId)) {
+    const cleanId = puzzleId.trim();
+    if (cleanId.length === 0 || cleanId.includes(',')) {
       return;
     }
-    list.push(puzzleId);
+    const csv = AppStorage.get<string>(KEY_SOLVED_PUZZLES) ?? '';
+    const list = csv.length > 0 ? csv.split(',').filter((s: string) => s.length > 0) : [];
+    if (list.includes(cleanId)) {
+      return;
+    }
+    list.push(cleanId);
     const nextCsv = list.join(',');
     AppStorage.setOrCreate<string>(KEY_SOLVED_PUZZLES, nextCsv);
     if (this.prefStore) {
@@ -137,6 +141,24 @@ class ChessStatsService {
       return 0;
     }
     return raw.split(',').filter((s: string) => s.length > 0).length;
+  }
+
+  /**
+   * 仅统计给定题库 ID 集合中的已破题数，避免每日一题时间戳 ID 导致分子超过题库总数（如 65/60）
+   */
+  getSolvedCountForIds(validIds: string[], csv?: string): number {
+    const raw = csv !== undefined ? csv : (AppStorage.get<string>(KEY_SOLVED_PUZZLES) ?? '');
+    if (raw.length === 0 || validIds.length === 0) {
+      return 0;
+    }
+    const solvedSet = new Set<string>(raw.split(',').filter((s: string) => s.length > 0));
+    let count = 0;
+    for (const id of validIds) {
+      if (solvedSet.has(id)) {
+        count++;
+      }
+    }
+    return count;
   }
 
   markDailyPuzzleSolved(dateKey: string): void {

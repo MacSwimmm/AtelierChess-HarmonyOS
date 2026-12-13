@@ -75,77 +75,75 @@ class StockfishServiceImpl {
     }
   }
 
-  public async findBestMove(fen: string, preset: AiDifficultyPreset): Promise<EngineAnalysisResult> {
+  public findBestMove(fen: string, preset: AiDifficultyPreset): Promise<EngineAnalysisResult> {
     try {
-      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(
+      return stockfishNapi.getBestMoveAsync(
         fen,
         preset.skillLevel,
         preset.moveTimeMs,
         preset.searchDepth
-      );
-      if (raw.ok) {
-        this.initialized = true;
-      }
-      return this.formatResult(raw);
+      ).then((raw: StockfishMoveResult): EngineAnalysisResult => {
+        if (raw.ok) {
+          this.initialized = true;
+        }
+        return this.formatResult(raw);
+      }).catch((err: Error): EngineAnalysisResult => {
+        hilog.error(LOG_DOMAIN, LOG_TAG, 'getBestMoveAsync error: %{public}s', JSON.stringify(err));
+        return this.createErrorResult('引擎计算异常');
+      });
     } catch (err) {
       hilog.error(LOG_DOMAIN, LOG_TAG, 'getBestMoveAsync error: %{public}s', JSON.stringify(err));
-      return {
-        bestMoveUci: '',
-        evalLabel: '0.0',
-        evalWhiteCp: 0,
-        evalWhiteAdvantageRatio: 0.5,
-        depth: 0,
-        ok: false,
-        error: '引擎计算异常'
-      };
+      return Promise.resolve(this.createErrorResult('引擎计算异常'));
     }
   }
 
-  public async findHintMove(fen: string): Promise<EngineAnalysisResult> {
+  public findHintMove(fen: string): Promise<EngineAnalysisResult> {
     try {
-      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 18, 450, 12);
-      if (raw.ok) {
-        this.initialized = true;
-      }
-      return this.formatResult(raw);
+      return stockfishNapi.getBestMoveAsync(fen, 18, 450, 12)
+        .then((raw: StockfishMoveResult): EngineAnalysisResult => {
+          if (raw.ok) {
+            this.initialized = true;
+          }
+          return this.formatResult(raw);
+        })
+        .catch((): EngineAnalysisResult => this.createErrorResult('提示计算失败'));
     } catch (_err) {
-      return {
-        bestMoveUci: '',
-        evalLabel: '0.0',
-        evalWhiteCp: 0,
-        evalWhiteAdvantageRatio: 0.5,
-        depth: 0,
-        ok: false,
-        error: '提示计算失败'
-      };
+      return Promise.resolve(this.createErrorResult('提示计算失败'));
     }
   }
 
   /**
    * 轻量高速局面评估（用于赛后全盘逐手分析、自由残局对手应着与 AI 提和评估）
    */
-  public async evaluatePositionQuick(
+  public evaluatePositionQuick(
     fen: string,
     depth: number = 9,
     moveTimeMs: number = 55
   ): Promise<EngineAnalysisResult> {
     try {
-      const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 20, moveTimeMs, depth);
-      if (raw.ok) {
-        this.initialized = true;
-      }
-      return this.formatResult(raw);
+      return stockfishNapi.getBestMoveAsync(fen, 20, moveTimeMs, depth)
+        .then((raw: StockfishMoveResult): EngineAnalysisResult => {
+          if (raw.ok) {
+            this.initialized = true;
+          }
+          return this.formatResult(raw);
+        })
+        .catch((): EngineAnalysisResult => this.createErrorResult('分析评估失败'));
     } catch (_err) {
-      return {
-        bestMoveUci: '',
-        evalLabel: '0.0',
-        evalWhiteCp: 0,
-        evalWhiteAdvantageRatio: 0.5,
-        depth: 0,
-        ok: false,
-        error: '分析评估失败'
-      };
+      return Promise.resolve(this.createErrorResult('分析评估失败'));
     }
+  }
+
+  private createErrorResult(errorMsg: string): EngineAnalysisResult {
+    return {
+      bestMoveUci: '',
+      evalLabel: '0.0',
+      evalWhiteCp: 0,
+      evalWhiteAdvantageRatio: 0.5,
+      depth: 0,
+      ok: false,
+      error: errorMsg
+    };
   }
 
   private formatResult(raw: StockfishMoveResult): EngineAnalysisResult {
@@ -164,11 +162,11 @@ class StockfishServiceImpl {
     let label = '0.0';
     let ratio = 0.5;
     let whiteCp = raw.evalCp;
-    if (raw.isMate) {
-      const sign = raw.mateIn >= 0 ? '+' : '-';
+    if (raw.isMate && raw.mateIn !== 0) {
+      const sign = raw.mateIn > 0 ? '+' : '-';
       label = `${sign}M${Math.abs(raw.mateIn)}`;
-      ratio = raw.mateIn >= 0 ? 0.96 : 0.04;
-      whiteCp = raw.mateIn >= 0 ? 10000 : -10000;
+      ratio = raw.mateIn > 0 ? 0.96 : 0.04;
+      whiteCp = raw.mateIn > 0 ? 10000 : -10000;
     } else {
       const pawns = raw.evalCp / 100.0;
       const sign = pawns > 0.05 ? '+' : '';

@@ -585,7 +585,7 @@ export struct FloatingLiquidGlassDock {
               this.onSelectAction(item.id);
             }
           })
-        }, (item: GlassDockAction) => `${this.themeMode}_${item.id}_${item.active}_${item.disabled}_${item.label}`)
+        }, (item: GlassDockAction) => item.id)
       }
       .width('100%')
       .height(60)

@@ -2,6 +2,22 @@
 
 本文档记录 **Atelier Chess · 格弈**（HarmonyOS NEXT / API 26）的所有重要变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 
+## [1.1.0] - 2026-12-13
+
+### 新增（Added）
+- **零服务器局域网联机对弈（LAN P2P）**：
+  - 新增 `LanProtocol.ets`（字节流拆粘包 UTF-8 NDJSON 协议、IPv4 私有网段优选、地址解析与 mDNS 元数据编解码）与 `LanChessService.ets`（原生 `TCPSocketServer` / `TCPSocket` + `mDNS` 自动发现与广播 + 5 秒心跳保活与 15 秒断线检测）。
+  - 新增双主题液态玻璃联机大厅 `LanLobbyOverlay.ets`：免登录自定义昵称、创建房间（执白/执黑、费舍尔棋钟、本机局域网地址一键复制）、加入房间（同 Wi-Fi mDNS 自动发现列表 + `IP(:端口)` 手动直连）。
+  - 对弈舞台完整适配 `'lan'` 模式：自动翻转己方视角、严格回合防误触、公平模式隐藏引擎提示与透视镜、顶栏实时 `ms` 延迟胶囊、棋钟同步、远程提和确认、投子认输、互换黑白再战邀约及赛后 Stockfish 全盘分析 / 实名 PGN 导出。
+  - 新增 `AppSettingsService` 玩家联机昵称持久化，并在 `obfuscation-rules.txt` 中保留全部 LAN 协议 JSON 属性名确保 Release 混淆包稳定通信。
+  - 新增 `LanProtocol.test.ets` 6 项 Hypium 单元测试（总单测提升至 **22/22 全部通过**），并同步更新 `PRIVACY.md`（补充 `ohos.permission.GET_NETWORK_INFO` 本地局域网说明）。
+
+### 优化（Fixed & Polished）
+- 修复对弈舞台顶栏右侧状态胶囊宽度撑满导致居中标题被挤压的问题，统一固定为 78vp 光学胶囊。
+- 修复 `LanLobbyOverlay` 短内容垂直居中偏移，锚定顶部齐平状态栏安全区。
+
+---
+
 ## [1.0.0] - 待发布（Release Candidate Ready）
 
 ### 核心特性（Added）

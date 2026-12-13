@@ -9,6 +9,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves, display, window } from '@kit.ArkUI';
 import { ChessBoardCanvas } from '../components/ChessBoardCanvas';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
+import { LanLobbyOverlay } from '../components/LanLobbyOverlay';
 import { LaunchSplashOverlay } from '../components/LaunchSplashOverlay';
 import { LuminousCausticsLayer } from '../components/LuminousCausticsLayer';
 import {
@@ -83,6 +84,12 @@ import {
   lichessPuzzleService
 } from '../service/LichessPuzzleService';
 import {
+  lanChessService,
+  LanHostStatus,
+  LanMatchStartInfo
+} from '../service/LanChessService';
+import { LanDiscoveredRoom } from '../service/LanProtocol';
+import {
   buildPgnString,
   copyPgnToClipboard,
   PgnSaveOutcome,
@@ -144,6 +151,7 @@ struct Index {
   // 每日题库与残局偏好：默认自由破局（不强制唯一最优解）+ 可开关最优解法提示
   @StorageProp('puzzleStrictBestMove') puzzleStrictBestMove: boolean = false;
   @StorageProp('puzzleHintEnabled') puzzleHintEnabled: boolean = true;
+  @StorageProp('playerNickname') playerNickname: string = '格弈棋手';
 
   // 未完棋局持久化摘要（由 GameSessionService 实时同步）
   @StorageProp('hasSavedGame') hasSavedGame: boolean = false;
@@ -200,9 +208,33 @@ struct Index {
   // 首页次级玻璃按钮按压状态 + 海洋双棋子轻触拨动序号
   @State private local2pBtnPressed: boolean = false;
   @State private puzzleEntryBtnPressed: boolean = false;
+  @State private lanEntryBtnPressed: boolean = false;
   @State private dailyBtnPressed: boolean = false;
   @State private resumeBtnPressed: boolean = false;
   @State private seaReactionSeq: number = 0;
+
+  // 局域网联机（LAN）状态
+  @State private showLanLobby: boolean = false;
+  @State private lanLocalIp: string = '';
+  @State private lanIsHosting: boolean = false;
+  @State private lanIsConnecting: boolean = false;
+  @State private lanIsScanning: boolean = false;
+  @State private lanHostStatus: LanHostStatus | undefined = undefined;
+  @State private lanDiscoveredRooms: LanDiscoveredRoom[] = [];
+  @State private lanErrorText: string = '';
+  @State private lanLocalColor: PieceColor = 'w';
+  @State private lanLocalName: string = '格弈棋手';
+  @State private lanOpponentName: string = '局域网棋友';
+  @State private lanTimeControlIdx: number = 0;
+  @State private lanRoomId: string = '';
+  @State private lanPeerAddress: string = '';
+  @State private lanRttMs: number = 0;
+  @State private lanDisconnected: boolean = false;
+  @State private lanDisconnectReason: string = '';
+  @State private lanDrawOfferSent: boolean = false;
+  @State private lanRematchSent: boolean = false;
+  @State private showLanRematchDialog: boolean = false;
+  @State private lanRematchSwapColors: boolean = true;
 
   // 棋局核心状态
   private engine: ChessEngine = new ChessEngine();
@@ -355,6 +387,9 @@ struct Index {
       this.resumeSavedGame(true);
     }
 
+    // 注册局域网联机服务回调
+    this.registerLanCallbacks();
+
     // 静默联网同步今日 Lichess 官方每日一题（离线时平滑使用本地日历映射题）
     if (!this.dailyPuzzle.isLichessOnline) {
       lichessPuzzleService.syncLichessDailyPuzzle().then((onlineDaily: ChessPuzzle | undefined) => {
@@ -366,6 +401,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    lanChessService.setCallbacks({});
+    lanChessService.disconnectAll(true).catch(() => {});
     gameSessionService.registerBackgroundFlushHook(undefined);
     if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
       this.persistCurrentGameSession(true, true);
@@ -807,7 +844,8 @@ struct Index {
   }
 
   private getTimeControl(): TimeControlPreset {
-    const safeIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, this.selectedTimeControlIdx));
+    const idx = this.gameMode === 'lan' ? this.lanTimeControlIdx : this.selectedTimeControlIdx;
+    const safeIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, idx));
     return TIME_CONTROL_PRESETS[safeIdx];
   }
 
@@ -837,36 +875,40 @@ struct Index {
       const now = Date.now();
       const delta = Math.min(1000, Math.max(0, now - this.lastClockTickMs));
       this.lastClockTickMs = now;
-      if (
-        this.isAppInBackground ||
-        this.showLaunchSplash ||
-        this.currentScreen !== 'game' ||
-        this.isMatchEnded() ||
-        this.pendingPromotionMoves.length > 0 ||
-        this.showSettingsSheet ||
-        this.showSettingsPage ||
-        this.showPuzzleBrowser ||
-        this.showMatchActionsSheet ||
-        this.showDrawOfferDialog ||
-        this.showPgnSheet ||
-        this.showAnalysisSummarySheet ||
-        this.replayPly >= 0 ||
-        this.moveHistory.length === 0
-      ) {
+      const isLanPaused = this.gameMode === 'lan'
+        ? (this.currentScreen !== 'game' ||
+          this.isMatchEnded() ||
+          this.lanDisconnected ||
+          this.moveHistory.length === 0)
+        : (this.isAppInBackground ||
+          this.showLaunchSplash ||
+          this.currentScreen !== 'game' ||
+          this.isMatchEnded() ||
+          this.pendingPromotionMoves.length > 0 ||
+          this.showSettingsSheet ||
+          this.showSettingsPage ||
+          this.showPuzzleBrowser ||
+          this.showMatchActionsSheet ||
+          this.showDrawOfferDialog ||
+          this.showPgnSheet ||
+          this.showAnalysisSummarySheet ||
+          this.replayPly >= 0 ||
+          this.moveHistory.length === 0);
+      if (isLanPaused) {
         return;
       }
       if (this.currentTurn === 'w') {
         this.whiteTimeMs = Math.max(0, this.whiteTimeMs - delta);
         if (this.whiteTimeMs <= 0) {
-          this.handleTimeout('w');
+          this.handleTimeout('w', true);
         }
       } else {
         this.blackTimeMs = Math.max(0, this.blackTimeMs - delta);
         if (this.blackTimeMs <= 0) {
-          this.handleTimeout('b');
+          this.handleTimeout('b', true);
         }
       }
-      if (now - this.lastClockSaveMs >= 3000) {
+      if (this.gameMode !== 'lan' && now - this.lastClockSaveMs >= 3000) {
         this.lastClockSaveMs = now;
         this.persistCurrentGameSession(true);
       }
@@ -913,12 +955,18 @@ struct Index {
     this.showSettingsSheet = false;
   }
 
-  private handleTimeout(loser: PieceColor): void {
+  private handleTimeout(loser: PieceColor, notifyLanPeer: boolean = false): void {
     this.timeoutLoser = loser;
     this.stopClock();
     this.cancelAllEngineTasks();
     this.clearInteractiveMatchOverlays();
-    gameSessionService.clearSession();
+    if (this.gameMode === 'lan') {
+      if (notifyLanPeer && !this.lanDisconnected) {
+        lanChessService.sendTimeout(loser);
+      }
+    } else {
+      gameSessionService.clearSession();
+    }
     this.recordAiOutcomeIfNeeded();
     this.boardVersion++;
     this.showResultSheet = true;
@@ -1273,6 +1321,344 @@ struct Index {
     }, 40);
   }
 
+  // ===================== 局域网联机（LAN）核心调度 =====================
+
+  private registerLanCallbacks(): void {
+    lanChessService.setCallbacks({
+      onRoomsUpdated: (rooms: LanDiscoveredRoom[]) => {
+        this.lanDiscoveredRooms = rooms;
+      },
+      onHostReady: (status: LanHostStatus) => {
+        this.lanIsHosting = true;
+        this.lanIsConnecting = false;
+        this.lanHostStatus = status;
+        this.lanLocalIp = status.localIp;
+        this.lanErrorText = '';
+      },
+      onMatchStarted: (info: LanMatchStartInfo) => {
+        this.startLanMatchFromInfo(info);
+      },
+      onMoveReceived: (uci: string, ply: number, whiteTimeMs: number, blackTimeMs: number) => {
+        this.applyRemoteLanMove(uci, ply, whiteTimeMs, blackTimeMs);
+      },
+      onDrawOfferReceived: (senderColor: PieceColor) => {
+        if (this.gameMode !== 'lan' || this.isMatchEnded()) {
+          return;
+        }
+        this.drawOfferFromColor = senderColor;
+        this.showMatchActionsSheet = false;
+        this.showDrawOfferDialog = true;
+        feedbackService.tap();
+      },
+      onDrawReplyReceived: (accepted: boolean) => {
+        this.lanDrawOfferSent = false;
+        if (this.gameMode !== 'lan' || this.isMatchEnded()) {
+          return;
+        }
+        if (accepted) {
+          this.cancelAllEngineTasks();
+          this.stopClock();
+          this.clearInteractiveMatchOverlays();
+          this.agreedDraw = true;
+          feedbackService.tap();
+          this.showStripNotice(`${this.lanOpponentName} 接受了提和，双方握手言和`, 3000, true);
+          this.boardVersion++;
+          this.showResultSheet = true;
+        } else {
+          this.showStripNotice(`${this.lanOpponentName} 婉拒了提和，对局继续`, 2800, false);
+        }
+      },
+      onResignReceived: (senderColor: PieceColor) => {
+        if (this.gameMode !== 'lan' || this.isMatchEnded()) {
+          return;
+        }
+        this.cancelAllEngineTasks();
+        this.stopClock();
+        this.clearInteractiveMatchOverlays();
+        this.resignLoser = senderColor;
+        feedbackService.tap();
+        this.showStripNotice(`${this.lanOpponentName} 投子认输`, 3200, true);
+        this.boardVersion++;
+        this.showResultSheet = true;
+      },
+      onTimeoutReceived: (loserColor: PieceColor) => {
+        if (this.gameMode !== 'lan' || this.isMatchEnded()) {
+          return;
+        }
+        this.handleTimeout(loserColor, false);
+      },
+      onRematchOfferReceived: (swapColors: boolean) => {
+        if (this.gameMode !== 'lan' || this.lanDisconnected) {
+          return;
+        }
+        this.lanRematchSwapColors = swapColors;
+        this.showResultSheet = false;
+        this.showLanRematchDialog = true;
+        feedbackService.tap();
+      },
+      onRematchReplyReceived: (
+        accepted: boolean,
+        hostColor: PieceColor,
+        timeControlIdx: number,
+        whiteTimeMs: number,
+        blackTimeMs: number
+      ) => {
+        this.lanRematchSent = false;
+        if (this.gameMode !== 'lan') {
+          return;
+        }
+        if (accepted) {
+          const nextLocal: PieceColor = lanChessService.getRole() === 'host'
+            ? hostColor
+            : (hostColor === 'w' ? 'b' : 'w');
+          this.startLanMatchFromInfo({
+            role: lanChessService.getRole(),
+            roomId: this.lanRoomId,
+            localColor: nextLocal,
+            localName: this.lanLocalName,
+            opponentName: this.lanOpponentName,
+            timeControlIdx: timeControlIdx,
+            whiteTimeMs: whiteTimeMs,
+            blackTimeMs: blackTimeMs,
+            peerAddress: this.lanPeerAddress
+          });
+        } else {
+          this.showStripNotice(`${this.lanOpponentName} 暂不继续下一局`, 2800, false);
+        }
+      },
+      onLatencyUpdated: (rttMs: number) => {
+        this.lanRttMs = rttMs;
+      },
+      onDisconnected: (reason: string) => {
+        this.lanIsHosting = false;
+        this.lanIsConnecting = false;
+        this.lanHostStatus = undefined;
+        this.lanDrawOfferSent = false;
+        this.lanRematchSent = false;
+        this.showLanRematchDialog = false;
+        if (this.currentScreen === 'game' && this.gameMode === 'lan') {
+          this.lanDisconnected = true;
+          this.lanDisconnectReason = reason;
+          this.stopClock();
+          this.showDrawOfferDialog = false;
+          this.showStripNotice(reason, 4500, false);
+          this.boardVersion++;
+        } else if (this.showLanLobby) {
+          this.lanErrorText = reason;
+        }
+      },
+      onError: (msg: string) => {
+        this.lanIsHosting = false;
+        this.lanIsConnecting = false;
+        this.lanHostStatus = undefined;
+        this.lanErrorText = msg;
+      }
+    });
+  }
+
+  private getHostAbilityContext(): common.UIAbilityContext | undefined {
+    try {
+      return this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    } catch (_err) {
+      return undefined;
+    }
+  }
+
+  private openLanLobby(): void {
+    this.lanErrorText = '';
+    this.lanIsConnecting = false;
+    this.lanLocalIp = lanChessService.detectLocalIpv4();
+    this.showLanLobby = true;
+    this.syncStatusBarColor();
+  }
+
+  private closeLanLobby(): void {
+    lanChessService.stopDiscovery();
+    this.lanIsScanning = false;
+    if (this.lanIsHosting || this.lanIsConnecting) {
+      this.lanIsHosting = false;
+      this.lanIsConnecting = false;
+      this.lanHostStatus = undefined;
+      lanChessService.disconnectAll(false).catch(() => {});
+    }
+    this.lanErrorText = '';
+    this.showLanLobby = false;
+    this.syncStatusBarColor();
+  }
+
+  private startLanHosting(hostColor: PieceColor, timeControlIdx: number): void {
+    const ctx = this.getHostAbilityContext();
+    if (!ctx) {
+      this.lanErrorText = '无法获取应用上下文，请重试';
+      return;
+    }
+    this.lanErrorText = '';
+    lanChessService.stopDiscovery();
+    this.lanIsScanning = false;
+    lanChessService.startHosting(ctx, this.playerNickname, hostColor, timeControlIdx).catch(() => {
+      this.lanIsHosting = false;
+      this.lanErrorText = '创建局域网房间失败，请检查 Wi-Fi 状态';
+    });
+  }
+
+  private stopLanHosting(): void {
+    this.lanIsHosting = false;
+    this.lanHostStatus = undefined;
+    this.lanErrorText = '';
+    lanChessService.disconnectAll(false).catch(() => {});
+  }
+
+  private refreshLanScan(): void {
+    const ctx = this.getHostAbilityContext();
+    this.lanLocalIp = lanChessService.detectLocalIpv4();
+    if (!ctx) {
+      return;
+    }
+    this.lanErrorText = '';
+    this.lanIsScanning = lanChessService.startDiscovery(ctx);
+  }
+
+  private joinLanHost(host: string, port: number): void {
+    this.lanErrorText = '';
+    this.lanIsConnecting = true;
+    lanChessService.joinHost(host, port, this.playerNickname).then((ok: boolean) => {
+      if (!ok) {
+        this.lanIsConnecting = false;
+      }
+    }).catch(() => {
+      this.lanIsConnecting = false;
+      this.lanErrorText = `连接 ${host}:${port} 失败，请检查地址与网络`;
+    });
+  }
+
+  private startLanMatchFromInfo(info: LanMatchStartInfo): void {
+    this.cancelAllEngineTasks();
+    this.stopClock();
+    this.clearPuzzleTimer();
+
+    this.gameMode = 'lan';
+    this.lanLocalColor = info.localColor;
+    this.lanLocalName = info.localName;
+    this.lanOpponentName = info.opponentName;
+    this.lanTimeControlIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, info.timeControlIdx));
+    this.lanRoomId = info.roomId;
+    this.lanPeerAddress = info.peerAddress;
+    this.lanRttMs = 0;
+    this.lanDisconnected = false;
+    this.lanDisconnectReason = '';
+    this.lanDrawOfferSent = false;
+    this.lanRematchSent = false;
+    this.showLanRematchDialog = false;
+    this.lanIsHosting = false;
+    this.lanIsConnecting = false;
+    this.lanIsScanning = false;
+    this.lanHostStatus = undefined;
+    this.lanErrorText = '';
+    this.showLanLobby = false;
+
+    this.engine.reset();
+    this.selectedSquare = undefined;
+    this.legalTargets = [];
+    this.hintMove = undefined;
+    this.dismissCoachBanner();
+    this.pendingPromotionMoves = [];
+    this.showSettingsSheet = false;
+    this.showResultSheet = false;
+    this.showMatchActionsSheet = false;
+    this.showDrawOfferDialog = false;
+    this.showPgnSheet = false;
+    this.showAnalysisSummarySheet = false;
+    this.showPuzzleBrowser = false;
+    this.analysisReport = undefined;
+    this.evalLabel = '0.0';
+    this.evalWhiteCp = 0;
+    this.evalWhiteRatio = 0.5;
+    this.evalDepth = 0;
+    this.tacticalSightEnabled = false;
+    this.clearStripNotice();
+    this.resetCoachAndEvalCurve();
+    this.currentOpening = undefined;
+    this.replayPly = -1;
+    this.timeoutLoser = undefined;
+    this.resignLoser = undefined;
+    this.agreedDraw = false;
+    this.matchResultRecorded = false;
+
+    this.whiteTimeMs = Math.max(0, info.whiteTimeMs);
+    this.blackTimeMs = Math.max(0, info.blackTimeMs);
+    if (this.getTimeControl().initialSeconds > 0) {
+      this.startClock(true);
+    }
+
+    this.boardFlipped = info.localColor === 'b';
+    this.moveAnimSeq = 0;
+    this.currentScreen = 'game';
+    this.syncStatusBarColor();
+    this.syncFromEngine();
+    feedbackService.tap();
+    this.showStripNotice(
+      `局域网开局 · 你执${info.localColor === 'w' ? '白' : '黑'} vs ${info.opponentName}`,
+      3200,
+      true
+    );
+  }
+
+  private applyRemoteLanMove(uci: string, ply: number, whiteTimeMs: number, blackTimeMs: number): void {
+    if (this.gameMode !== 'lan' || this.currentScreen !== 'game' || this.isMatchEnded()) {
+      return;
+    }
+    if (ply >= 0 && ply !== this.moveHistory.length + 1) {
+      return;
+    }
+    const legal = this.engine.findLegalMoveByUci(uci);
+    if (!legal) {
+      this.showStripNotice('收到无效走法数据，请检查网络状态', 2600, false);
+      return;
+    }
+    if (this.replayPly >= 0) {
+      this.replayPly = -1;
+    }
+    this.lanDrawOfferSent = false;
+    this.selectedSquare = undefined;
+    this.legalTargets = [];
+    this.pendingPromotionMoves = [];
+    this.engine.makeMove(legal);
+    if (this.isClockEnabled() && (whiteTimeMs > 0 || blackTimeMs > 0)) {
+      this.whiteTimeMs = Math.max(0, whiteTimeMs);
+      this.blackTimeMs = Math.max(0, blackTimeMs);
+      this.lastClockTickMs = Date.now();
+    }
+    this.moveAnimSeq++;
+    this.syncFromEngine();
+  }
+
+  private handleLanRequestRematch(): void {
+    if (this.gameMode !== 'lan') {
+      return;
+    }
+    if (this.lanDisconnected) {
+      this.showResultSheet = false;
+      this.openLanLobby();
+      return;
+    }
+    if (this.lanRematchSent) {
+      return;
+    }
+    this.lanRematchSent = true;
+    lanChessService.sendRematchOffer(true);
+    this.showStripNotice(`已邀请 ${this.lanOpponentName} 再来一局（互换黑白）…`, 3200, true);
+  }
+
+  private respondLanRematch(accepted: boolean): void {
+    this.showLanRematchDialog = false;
+    const nextInfo = lanChessService.sendRematchReply(accepted, this.lanRematchSwapColors);
+    if (accepted && nextInfo) {
+      this.startLanMatchFromInfo(nextInfo);
+    } else {
+      this.showStripNotice('已婉拒再战邀请', 2200, false);
+    }
+  }
+
   private startMatch(mode: GameMode, keepSettingsOpen: boolean = false, overrideHumanColor?: PieceColor): void {
     if (mode === 'puzzle') {
       // 重试当前正在作答的题目，防止联网同步刷新 dailyPuzzle 后中途换题
@@ -1339,6 +1725,13 @@ struct Index {
     if (this.gameMode === 'ai' || this.gameMode === 'local') {
       this.persistCurrentGameSession(false);
     }
+    if (this.gameMode === 'lan') {
+      lanChessService.disconnectAll(true).catch(() => {});
+      this.lanDisconnected = false;
+      this.lanDrawOfferSent = false;
+      this.lanRematchSent = false;
+      this.showLanRematchDialog = false;
+    }
     this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
@@ -1363,6 +1756,9 @@ struct Index {
       return;
     }
     if (this.gameMode === 'ai' && (this.isAiThinking || this.currentTurn !== this.humanColor)) {
+      return;
+    }
+    if (this.gameMode === 'lan' && (this.lanDisconnected || this.currentTurn !== this.lanLocalColor)) {
       return;
     }
     if (this.gameMode === 'puzzle' && (this.puzzleSolvedCurrent || this.currentTurn !== this.getCurrentPuzzle().playerColor)) {
@@ -1464,6 +1860,17 @@ struct Index {
 
     if (!this.isMatchEnded()) {
       this.applyClockIncrement(movedColor);
+    }
+    if (this.gameMode === 'lan') {
+      this.lanDrawOfferSent = false;
+      lanChessService.sendMove(
+        record.uci,
+        this.moveHistory.length,
+        this.engine.toFen(),
+        this.whiteTimeMs,
+        this.blackTimeMs
+      );
+      return;
     }
     this.persistCurrentGameSession(true);
 
@@ -1999,6 +2406,16 @@ struct Index {
     this.cancelAllEngineTasks();
     this.stopClock();
     this.clearInteractiveMatchOverlays();
+    if (this.gameMode === 'lan') {
+      this.resignLoser = this.lanLocalColor;
+      if (!this.lanDisconnected) {
+        lanChessService.sendResign(this.lanLocalColor);
+      }
+      feedbackService.tap();
+      this.boardVersion++;
+      this.showResultSheet = true;
+      return;
+    }
     this.resignLoser = this.gameMode === 'ai' ? this.humanColor : this.currentTurn;
     gameSessionService.clearSession();
     this.recordAiOutcomeIfNeeded();
@@ -2017,6 +2434,21 @@ struct Index {
     if (this.gameMode === 'local') {
       this.drawOfferFromColor = this.currentTurn;
       this.showDrawOfferDialog = true;
+      return;
+    }
+
+    if (this.gameMode === 'lan') {
+      if (this.lanDisconnected) {
+        this.showStripNotice('对手已断开连接，无法发起提和', 2400, false);
+        return;
+      }
+      if (this.lanDrawOfferSent) {
+        this.showStripNotice('已向对手发出提和，请等待回应', 2400, false);
+        return;
+      }
+      this.lanDrawOfferSent = true;
+      lanChessService.sendDrawOffer(this.lanLocalColor);
+      this.showStripNotice(`已向 ${this.lanOpponentName} 提议和棋，等待确认…`, 3200, true);
       return;
     }
 
@@ -2097,10 +2529,29 @@ struct Index {
     this.stopClock();
     this.clearInteractiveMatchOverlays();
     this.agreedDraw = true;
-    gameSessionService.clearSession();
+    if (this.gameMode === 'lan') {
+      this.lanDrawOfferSent = false;
+      if (!this.lanDisconnected) {
+        lanChessService.sendDrawReply(true);
+      }
+    } else {
+      gameSessionService.clearSession();
+    }
     feedbackService.tap();
     this.boardVersion++;
     this.showResultSheet = true;
+  }
+
+  private declineDrawOffer(): void {
+    this.showDrawOfferDialog = false;
+    if (this.gameMode === 'lan') {
+      if (!this.lanDisconnected) {
+        lanChessService.sendDrawReply(false);
+      }
+      this.showStripNotice('已婉拒对手提和，对局继续', 2400, false);
+    } else {
+      this.showStripNotice('对方婉拒提和，对局继续', 2400, false);
+    }
   }
 
   // ===================== PGN 棋谱导出与分享 =====================
@@ -2133,12 +2584,17 @@ struct Index {
     const tc = this.getTimeControl();
     const tcStr = tc.initialSeconds > 0 ? `${tc.initialSeconds}+${tc.incrementSeconds}` : '-';
     const isAi = this.gameMode === 'ai';
+    const isLan = this.gameMode === 'lan';
     const whiteName = isAi
       ? (this.humanColor === 'w' ? 'Player' : `Stockfish 11 (${this.getCurrentPreset().label})`)
-      : 'White (Player 1)';
+      : (isLan
+        ? (this.lanLocalColor === 'w' ? this.lanLocalName : this.lanOpponentName)
+        : 'White (Player 1)');
     const blackName = isAi
       ? (this.humanColor === 'b' ? 'Player' : `Stockfish 11 (${this.getCurrentPreset().label})`)
-      : 'Black (Player 2)';
+      : (isLan
+        ? (this.lanLocalColor === 'b' ? this.lanLocalName : this.lanOpponentName)
+        : 'Black (Player 2)');
     const termination = this.resignLoser !== undefined
       ? 'Resignation'
       : (this.agreedDraw
@@ -2146,7 +2602,9 @@ struct Index {
         : (this.timeoutLoser !== undefined ? 'Time forfeit' : undefined));
 
     this.pgnPreviewText = buildPgnString(this.moveHistory, {
-      event: isAi ? 'Atelier Chess 人机对弈' : 'Atelier Chess 同机双人',
+      event: isAi
+        ? 'Atelier Chess 人机对弈'
+        : (isLan ? `Atelier Chess 局域网联机 #${this.lanRoomId}` : 'Atelier Chess 同机双人'),
       whiteName: whiteName,
       blackName: blackName,
       result: this.computePgnResultToken(),
@@ -2355,8 +2813,18 @@ struct Index {
       const nextOrient: TabletopOrientation = this.tabletopOrientation === 'face_to_face' ? 'classic' : 'face_to_face';
       appSettingsService.setTabletopOrientation(nextOrient);
       this.boardVersion++;
+    } else if (actionId === 'flip_board') {
+      this.boardFlipped = !this.boardFlipped;
+      this.boardVersion++;
+      feedbackService.tap();
+    } else if (actionId === 'lan_leave') {
+      this.returnHome();
     } else if (actionId === 'reset') {
-      this.startMatch(this.gameMode);
+      if (this.gameMode === 'lan') {
+        this.handleLanRequestRematch();
+      } else {
+        this.startMatch(this.gameMode);
+      }
     } else if (actionId === 'settings') {
       this.showSettingsSheet = true;
     }
@@ -2418,6 +2886,19 @@ struct Index {
         { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
       ];
     }
+    if (this.gameMode === 'lan') {
+      return [
+        { id: 'flip_board', symbol: '⇅', label: '翻转' },
+        {
+          id: 'match_actions',
+          symbol: '⚑',
+          label: '和/认输',
+          active: this.showMatchActionsSheet
+        },
+        { id: 'lan_leave', symbol: '✕', label: '离开' },
+        { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
+      ];
+    }
     const isFace = this.tabletopOrientation === 'face_to_face';
     return [
       { id: 'undo', symbol: '↶', label: '悔棋', disabled: !canUndo },
@@ -2459,6 +2940,9 @@ struct Index {
     if (this.isAiThinking) {
       return 'Stockfish 推演中…';
     }
+    if (this.gameMode === 'lan' && this.lanDisconnected) {
+      return this.lanDisconnectReason.length > 0 ? this.lanDisconnectReason : '对手已断开连接';
+    }
     switch (this.gameStatus) {
       case 'checkmate':
         return this.currentTurn === 'w' ? '黑方将杀胜出' : '白方将杀胜出';
@@ -2471,8 +2955,19 @@ struct Index {
       case 'draw_repetition':
         return '三次重复 · 和棋';
       case 'check':
+        if (this.gameMode === 'lan') {
+          return this.currentTurn === this.lanLocalColor ? '你被将军 · 请应将' : `${this.lanOpponentName} 被将军`;
+        }
         return this.currentTurn === 'w' ? '白方被将军' : '黑方被将军';
       default:
+        if (this.gameMode === 'lan') {
+          if (this.currentTurn === this.lanLocalColor) {
+            return this.currentOpening
+              ? `轮到你 · ${this.currentOpening.zhName}`
+              : '轮到你行棋';
+          }
+          return `等待 ${this.lanOpponentName} 落子…`;
+        }
         if (this.currentOpening) {
           return `${this.currentOpening.eco} · ${this.currentOpening.zhName}`;
         }
@@ -2571,11 +3066,17 @@ struct Index {
       }
       return sideColor === 'w' ? '你 · 执白' : '你 · 执黑';
     }
+    if (this.gameMode === 'lan') {
+      if (sideColor === this.lanLocalColor) {
+        return `${this.lanLocalName} (你)`;
+      }
+      return this.lanOpponentName;
+    }
     return sideColor === 'w' ? '白方 · Player 1' : '黑方 · Player 2';
   }
 
   private isOverlayPageOpen(): boolean {
-    return this.showPuzzleBrowser || this.showSettingsPage;
+    return this.showPuzzleBrowser || this.showSettingsPage || this.showLanLobby;
   }
 
   private getBackdropVariant(): string {
@@ -2632,6 +3133,10 @@ struct Index {
         this.DrawOfferGlassOverlay()
       }
 
+      if (this.showLanRematchDialog) {
+        this.LanRematchGlassOverlay()
+      }
+
       if (this.showPgnSheet) {
         this.PgnExportGlassOverlay()
       }
@@ -2654,6 +3159,41 @@ struct Index {
 
       if (this.showPuzzleBrowser) {
         this.PuzzleBrowserView()
+      }
+
+      if (this.showLanLobby) {
+        LanLobbyOverlay({
+          themeMode: this.themeMode,
+          topSafeVp: this.getTopSafeVp(),
+          bottomSafeVp: this.getBottomSafeVp(),
+          nickname: this.playerNickname,
+          localIp: this.lanLocalIp,
+          isHosting: this.lanIsHosting,
+          isConnecting: this.lanIsConnecting,
+          isScanning: this.lanIsScanning,
+          hostStatus: this.lanHostStatus,
+          discoveredRooms: this.lanDiscoveredRooms,
+          errorMessage: this.lanErrorText,
+          initialTimeControlIdx: this.selectedTimeControlIdx,
+          onClose: () => {
+            this.closeLanLobby();
+          },
+          onNicknameChange: (name: string) => {
+            appSettingsService.setPlayerNickname(name);
+          },
+          onStartHosting: (hostColor: PieceColor, timeControlIdx: number) => {
+            this.startLanHosting(hostColor, timeControlIdx);
+          },
+          onStopHosting: () => {
+            this.stopLanHosting();
+          },
+          onRefreshScan: () => {
+            this.refreshLanScan();
+          },
+          onJoinAddress: (host: string, port: number) => {
+            this.joinLanHost(host, port);
+          }
+        })
       }
 
       if (this.showLaunchSplash) {
@@ -3168,11 +3708,78 @@ struct Index {
         }
         .width('100%')
 
-        Text('FIDE FULL RULES  ·  NATIVE C++ NAPI')
+        // 4. 局域网联机入口（同 Wi-Fi / 热点零延迟直连）
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 10 }) {
+            Text('◉')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().accent)
+
+            Column({ space: 1 }) {
+              Text('局域网联机')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.t().inkPrimary)
+              Text('同 Wi-Fi / 热点自动发现 · 零延迟')
+                .fontSize(10.5)
+                .fontColor(this.t().inkMuted)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Text('开房 / 加入 →')
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
+          }
+          .width('100%')
+          .height(48)
+          .padding({ left: 16, right: 16 })
+          .borderRadius(AtelierMetrics.PILL_RADIUS)
+          .backgroundEffect({
+            radius: glassBlurRadius(false, this.t().isDark),
+            saturation: glassSaturation(this.t()),
+            brightness: glassBrightness(this.t()),
+            color: this.lanEntryBtnPressed ? this.t().glassClearPressed : this.t().glassClearFill
+          })
+          .shadow({ radius: 22, color: this.t().glassShadow, offsetX: 0, offsetY: 8 })
+
+          GlassOpticalRim({
+            themeMode: this.themeMode,
+            cornerRadius: AtelierMetrics.PILL_RADIUS,
+            specularWidth: '66%',
+            causticWidth: '46%'
+          })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+        .height(48)
+        .scale({ x: this.lanEntryBtnPressed ? 0.97 : 1.0, y: this.lanEntryBtnPressed ? 0.97 : 1.0 })
+        .animation({
+          duration: this.lanEntryBtnPressed ? AtelierMetrics.GLASS_PRESS_MS : AtelierMetrics.GLASS_SPRING_MS,
+          curve: this.lanEntryBtnPressed ? Curve.EaseOut : curves.springMotion(0.38, 0.74)
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.lanEntryBtnPressed = true;
+            feedbackService.tap();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.lanEntryBtnPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.openLanLobby();
+        })
+
+        Text('FIDE RULES  ·  NATIVE C++  ·  LAN P2P')
           .fontSize(10.5)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.t().isDark ? this.t().inkSubtle : this.t().inkMuted)
-          .letterSpacing(1.8)
+          .letterSpacing(1.6)
+          .maxLines(1)
           .width('100%')
           .textAlign(TextAlign.Center)
           .margin({ top: 6 })
@@ -3246,7 +3853,9 @@ struct Index {
                   : `PUZZLE ${this.getCurrentPuzzle().indexLabel} · ${this.getCurrentPuzzle().themeTag}`)
                 : (this.gameMode === 'ai'
                   ? `STOCKFISH · ${this.getCurrentPreset().label}`
-                  : (this.tabletopOrientation === 'face_to_face' ? 'TABLETOP · 面对面 180°' : 'TABLETOP · 经典同向')))
+                  : (this.gameMode === 'lan'
+                    ? `LAN · 房间 #${this.lanRoomId}`
+                    : (this.tabletopOrientation === 'face_to_face' ? 'TABLETOP · 面对面 180°' : 'TABLETOP · 经典同向'))))
           )
             .fontSize(10)
             .fontWeight(FontWeight.Bold)
@@ -3342,8 +3951,8 @@ struct Index {
           })
         }
 
-        // 专业模式专属：态势透视镜开关（◎），普通模式下完全隐藏保持棋盘纯净
-        if (this.proModeEnabled && this.gameMode !== 'puzzle') {
+        // 专业模式专属：态势透视镜开关（◎），残局与局域网联机公平模式下隐藏
+        if (this.proModeEnabled && this.gameMode !== 'puzzle' && this.gameMode !== 'lan') {
           Stack({ alignContent: Alignment.Center }) {
             Stack({ alignContent: Alignment.Center }) {
               Text('◎')
@@ -3421,14 +4030,17 @@ struct Index {
                   ? (this.puzzleStrictBestMove ? '仅最优' : '自由解')
                   : (this.gameMode === 'ai'
                     ? (this.proModeEnabled ? this.evalLabel : this.getFriendlyEvalLabel())
-                    : `#${this.moveNumber}`))
+                    : (this.gameMode === 'lan'
+                      ? (this.lanDisconnected ? '○ 断开' : (this.lanRttMs > 0 ? `● ${this.lanRttMs}ms` : '● 在线'))
+                      : `#${this.moveNumber}`)))
             )
               .fontSize(12)
               .minFontSize(9)
               .maxLines(1)
               .fontWeight(FontWeight.Bold)
               .fontColor(
-                (this.gameMode === 'ai' && this.replayPly < 0 && this.evalWhiteCp * (this.humanColor === 'w' ? 1 : -1) <= -160)
+                ((this.gameMode === 'ai' && this.replayPly < 0 && this.evalWhiteCp * (this.humanColor === 'w' ? 1 : -1) <= -160) ||
+                  (this.gameMode === 'lan' && this.lanDisconnected))
                   ? this.t().checkStamp
                   : (this.t().isDark ? this.t().accent : this.t().accentDeep)
               )
@@ -3454,7 +4066,7 @@ struct Index {
           })
             .hitTestBehavior(HitTestMode.None)
         }
-        .constraintSize({ minWidth: 66 })
+        .width(78)
         .height(34)
         .onClick(() => {
           if (this.gameMode === 'puzzle' && this.replayPly < 0) {
@@ -4011,28 +4623,30 @@ struct Index {
               })
             }
 
-            Column({ space: 6 }) {
-              Text('对弈模式  ·  MODE')
-                .fontSize(10.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.t().inkMuted)
-                .letterSpacing(1.2)
-                .width('100%')
+            if (this.gameMode !== 'lan') {
+              Column({ space: 6 }) {
+                Text('对弈模式  ·  MODE')
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.t().inkMuted)
+                  .letterSpacing(1.2)
+                  .width('100%')
 
-              LiquidSlidingSegment({
-                options: this.modeLabels,
-                selectedIndex: this.gameMode === 'ai' ? 0 : 1,
-                trackHeight: 42,
-                compact: false,
-                themeMode: this.themeMode,
-                useAccentThumb: true,
-                onSelect: (idx: number) => {
-                  const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
-                  if (targetMode !== this.gameMode) {
-                    this.startMatch(targetMode, false);
+                LiquidSlidingSegment({
+                  options: this.modeLabels,
+                  selectedIndex: this.gameMode === 'ai' ? 0 : 1,
+                  trackHeight: 42,
+                  compact: false,
+                  themeMode: this.themeMode,
+                  useAccentThumb: true,
+                  onSelect: (idx: number) => {
+                    const targetMode: GameMode = idx === 0 ? 'ai' : 'local';
+                    if (targetMode !== this.gameMode) {
+                      this.startMatch(targetMode, false);
+                    }
                   }
-                }
-              })
+                })
+              }
             }
 
             if (this.gameMode === 'ai') {
@@ -4377,11 +4991,19 @@ struct Index {
               })
             } else {
               CinematicGoldButton({
-                icon: '↻',
-                label: '再来一局',
+                icon: this.gameMode === 'lan' && this.lanRematchSent ? '◌' : '↻',
+                label: this.gameMode === 'lan'
+                  ? (this.lanDisconnected
+                    ? '返回联机大厅'
+                    : (this.lanRematchSent ? '等待对手接受再战…' : '邀请再来一局（互换黑白）'))
+                  : '再来一局',
                 themeMode: this.themeMode,
                 onAction: () => {
-                  this.startMatch(this.gameMode);
+                  if (this.gameMode === 'lan') {
+                    this.handleLanRequestRematch();
+                  } else {
+                    this.startMatch(this.gameMode);
+                  }
                 }
               })
 
@@ -5293,7 +5915,9 @@ struct Index {
                 ? '本局已结束，可导出棋谱或进行全盘分析'
                 : (this.gameMode === 'ai'
                   ? '可向 Stockfish 提议和棋、投子认输或导出 PGN 棋谱'
-                  : `当前由${this.currentTurn === 'w' ? '白方' : '黑方'}行棋，可发起提和或认输`)
+                  : (this.gameMode === 'lan'
+                    ? `局域网对战 ${this.lanOpponentName} · 可发起提和或认输`
+                    : `当前由${this.currentTurn === 'w' ? '白方' : '黑方'}行棋，可发起提和或认输`))
             )
               .fontSize(12)
               .fontColor(this.t().inkMuted)
@@ -5370,7 +5994,7 @@ struct Index {
         .height('100%')
         .backgroundColor(this.t().scrimColor)
         .onClick(() => {
-          this.showDrawOfferDialog = false;
+          this.declineDrawOffer();
         })
 
       Column() {
@@ -5388,12 +6012,20 @@ struct Index {
               .fontColor(this.t().accent)
               .letterSpacing(2.0)
 
-            Text(`${this.drawOfferFromColor === 'w' ? '白方' : '黑方'}提议握手言和`)
+            Text(
+              this.gameMode === 'lan'
+                ? `${this.lanOpponentName} 提议握手言和`
+                : `${this.drawOfferFromColor === 'w' ? '白方' : '黑方'}提议握手言和`
+            )
               .fontSize(20)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.t().inkPrimary)
 
-            Text(`请${this.drawOfferFromColor === 'w' ? '黑方' : '白方'}确认是否接受本次和棋提议`)
+            Text(
+              this.gameMode === 'lan'
+                ? '请确认是否接受对方的和棋提议'
+                : `请${this.drawOfferFromColor === 'w' ? '黑方' : '白方'}确认是否接受本次和棋提议`
+            )
               .fontSize(12.5)
               .fontColor(this.t().inkMuted)
               .textAlign(TextAlign.Center)
@@ -5407,8 +6039,7 @@ struct Index {
                   fontSizeVp: 13.5,
                   themeMode: this.themeMode,
                   onAction: () => {
-                    this.showDrawOfferDialog = false;
-                    this.showStripNotice('对方婉拒提和，对局继续', 2400, false);
+                    this.declineDrawOffer();
                   }
                 })
               }
@@ -5444,6 +6075,88 @@ struct Index {
           ? 180
           : 0
       })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // =========================================================================
+  // 液态玻璃弹层 5B：局域网再战邀约确认
+  // =========================================================================
+  @Builder
+  LanRematchGlassOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.t().scrimColor)
+        .onClick(() => {
+          this.respondLanRematch(false);
+        })
+
+      Column() {
+        LiquidGlassCard({
+          themeMode: this.themeMode,
+          cardRadius: AtelierMetrics.SHEET_RADIUS,
+          padH: 24,
+          padV: 24,
+          isSheet: true
+        }) {
+          Column({ space: 14 }) {
+            Text('REMATCH  ·  局域网再战邀约')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.t().accent)
+              .letterSpacing(2.0)
+
+            Text(`${this.lanOpponentName} 邀请再来一局`)
+              .fontSize(20)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.t().inkPrimary)
+
+            Text(this.lanRematchSwapColors ? '下一局将自动互换黑白双方' : '下一局保持当前执子不变')
+              .fontSize(12.5)
+              .fontColor(this.t().inkMuted)
+              .textAlign(TextAlign.Center)
+
+            Row({ space: 10 }) {
+              Row() {
+                SpringPillButton({
+                  label: '暂不继续',
+                  styleVariant: 'glass',
+                  btnHeight: 46,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.respondLanRematch(false);
+                  }
+                })
+              }
+              .layoutWeight(1)
+
+              Row() {
+                SpringPillButton({
+                  label: '接受再战',
+                  styleVariant: 'primary',
+                  btnHeight: 46,
+                  fontSizeVp: 13.5,
+                  themeMode: this.themeMode,
+                  onAction: () => {
+                    this.respondLanRematch(true);
+                  }
+                })
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        }
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 360 })
     }
     .width('100%')
     .height('100%')
@@ -5795,12 +6508,20 @@ struct Index {
       this.syncStatusBarColor();
       return true;
     }
+    if (this.showLanLobby) {
+      this.closeLanLobby();
+      return true;
+    }
     if (this.showPuzzleBrowser) {
       this.showPuzzleBrowser = false;
       return true;
     }
     if (this.showSettingsPage) {
       this.showSettingsPage = false;
+      return true;
+    }
+    if (this.showLanRematchDialog) {
+      this.respondLanRematch(false);
       return true;
     }
     if (this.showResultSheet) {

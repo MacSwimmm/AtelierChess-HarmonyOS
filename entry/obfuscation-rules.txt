@@ -83,3 +83,24 @@ hint
 source
 isLichessOnline
 lichessId
+
+# Keep LAN multiplayer NDJSON protocol fields
+-keep-property-name
+t
+v
+roomId
+hostName
+guestName
+hostColor
+timeControlIdx
+uci
+ply
+fen
+whiteTimeMs
+blackTimeMs
+senderColor
+loserColor
+accepted
+swapColors
+reason
+ts

@@ -37,6 +37,8 @@ export const KEY_BOARD_SKIN_ID = 'boardSkinId';
 export const KEY_PIECE_SKIN_ID = 'pieceSkinId';
 export const KEY_PUZZLE_STRICT_BEST = 'puzzleStrictBestMove';
 export const KEY_PUZZLE_HINT_ENABLED = 'puzzleHintEnabled';
+export const KEY_PLAYER_NICKNAME = 'playerNickname';
+export const DEFAULT_PLAYER_NICKNAME = '格弈棋手';
 
 class AppSettingsService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -96,6 +98,7 @@ class AppSettingsService {
     AppStorage.setOrCreate<PieceSkinId>(KEY_PIECE_SKIN_ID, 'atelier');
     AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, false);
     AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, true);
+    AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, DEFAULT_PLAYER_NICKNAME);
   }
 
   private hydrateFromStore(store: preferences.Preferences): void {
@@ -129,6 +132,9 @@ class AppSettingsService {
       const rawPuzzleHint = store.getSync(KEY_PUZZLE_HINT_ENABLED, true) as boolean;
       const puzzleHint: boolean = rawPuzzleHint !== false;
 
+      const rawNickname = store.getSync(KEY_PLAYER_NICKNAME, DEFAULT_PLAYER_NICKNAME) as string;
+      const nickname: string = this.sanitizeNickname(rawNickname);
+
       AppStorage.setOrCreate<ThemePreference>(KEY_THEME_PREFERENCE, pref);
       AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, this.resolveEffectiveTheme(pref));
       AppStorage.setOrCreate<number>(KEY_DIFFICULTY_IDX, diffIdx);
@@ -139,6 +145,7 @@ class AppSettingsService {
       AppStorage.setOrCreate<PieceSkinId>(KEY_PIECE_SKIN_ID, pieceSkin);
       AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, puzzleStrict);
       AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, puzzleHint);
+      AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, nickname);
     } catch (_err) {
       this.writeDefaultsToAppStorage();
     }
@@ -281,6 +288,24 @@ class AppSettingsService {
   setPuzzleHintEnabled(enabled: boolean): void {
     AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, enabled);
     this.persistValue(KEY_PUZZLE_HINT_ENABLED, enabled);
+  }
+
+  getPlayerNickname(): string {
+    return this.sanitizeNickname(AppStorage.get<string>(KEY_PLAYER_NICKNAME) ?? DEFAULT_PLAYER_NICKNAME);
+  }
+
+  setPlayerNickname(name: string): void {
+    const clean = this.sanitizeNickname(name);
+    AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, clean);
+    this.persistValue(KEY_PLAYER_NICKNAME, clean);
+  }
+
+  private sanitizeNickname(raw: string): string {
+    const trimmed = (typeof raw === 'string' ? raw : '').replace(/[\r\n\t]/g, ' ').trim();
+    if (trimmed.length === 0) {
+      return DEFAULT_PLAYER_NICKNAME;
+    }
+    return trimmed.length > 16 ? trimmed.slice(0, 16) : trimmed;
   }
 
   private persistValue(key: string, value: string | number | boolean): void {

@@ -4,7 +4,7 @@
 
 export type PieceColor = 'w' | 'b';
 export type PieceKind = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
-export type GameMode = 'ai' | 'local' | 'puzzle';
+export type GameMode = 'ai' | 'local' | 'puzzle' | 'lan';
 export type TabletopOrientation = 'face_to_face' | 'classic';
 
 export interface TimeControlPreset {

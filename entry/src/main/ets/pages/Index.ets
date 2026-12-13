@@ -1954,7 +1954,7 @@ struct Index {
         },
         {
           id: 'match_actions',
-          symbol: '🏳',
+          symbol: '⚑',
           label: '和/认输',
           active: this.showMatchActionsSheet
         },
@@ -2479,8 +2479,8 @@ struct Index {
         if (this.hasSavedGame && this.savedGameSummary.length > 0) {
           Stack({ alignContent: Alignment.Center }) {
             Row({ space: 10 }) {
-              Text('▶')
-                .fontSize(11.5)
+              Text('▸')
+                .fontSize(13)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.t().isDark ? '#F3CF74' : this.t().accentDeep)
 
@@ -2528,6 +2528,7 @@ struct Index {
               specularWidth: '66%',
               causticWidth: '48%'
             })
+              .hitTestBehavior(HitTestMode.None)
           }
           .width('100%')
           .height(46)
@@ -3148,6 +3149,7 @@ struct Index {
           specularWidth: '66%',
           causticWidth: '48%'
         })
+          .hitTestBehavior(HitTestMode.None)
       }
       .width(this.boardSizeVp)
       .height(36)
@@ -3567,7 +3569,7 @@ struct Index {
 
                   Row() {
                     SpringPillButton({
-                      label: '🏳 认输',
+                      label: '⚑ 认输',
                       styleVariant: 'glass',
                       btnHeight: 40,
                       fontSizeVp: 12.5,
@@ -4615,7 +4617,7 @@ struct Index {
               })
 
               SpringPillButton({
-                label: '🏳  确认投子认输（Resign）',
+                label: '⚑  确认投子认输（Resign）',
                 styleVariant: 'glass',
                 btnHeight: 46,
                 fontSizeVp: 14,

@@ -206,6 +206,7 @@ export struct CinematicGoldButton {
         specularWidth: '70%',
         causticWidth: '52%'
       })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .height(56)
@@ -303,6 +304,7 @@ export struct LiquidGlassPillButton {
         specularWidth: '64%',
         causticWidth: '46%'
       })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .height(56)
@@ -616,6 +618,7 @@ export struct FloatingLiquidGlassDock {
         specularWidth: '72%',
         causticWidth: '54%'
       })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('90%')
     .height(60)

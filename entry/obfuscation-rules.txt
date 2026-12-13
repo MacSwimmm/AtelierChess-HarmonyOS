@@ -19,8 +19,14 @@
 -enable-filename-obfuscation
 -enable-export-obfuscation
 
-# Keep NAPI StockfishMoveResult fields
+# Keep NAPI Stockfish exported functions & StockfishMoveResult fields
 -keep-property-name
+initEngine
+initEngineAsync
+newGame
+stopSearch
+getEngineVersion
+getBestMoveAsync
 bestMove
 evalCp
 isMate

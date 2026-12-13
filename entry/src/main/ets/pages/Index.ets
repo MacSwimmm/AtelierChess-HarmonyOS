@@ -2256,6 +2256,7 @@ struct Index {
             causticWidth: '42%'
           })
         }
+        .width(96)
         .height(36)
         .scale({ x: this.dailyBtnPressed ? 0.92 : 1.0, y: this.dailyBtnPressed ? 0.92 : 1.0 })
         .animation({

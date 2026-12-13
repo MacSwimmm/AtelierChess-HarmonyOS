@@ -35,6 +35,8 @@ export const KEY_HUMAN_COLOR = 'humanColor';
 export const KEY_TABLETOP_ORIENTATION = 'tabletopOrientation';
 export const KEY_BOARD_SKIN_ID = 'boardSkinId';
 export const KEY_PIECE_SKIN_ID = 'pieceSkinId';
+export const KEY_PUZZLE_STRICT_BEST = 'puzzleStrictBestMove';
+export const KEY_PUZZLE_HINT_ENABLED = 'puzzleHintEnabled';
 
 class AppSettingsService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -83,6 +85,8 @@ class AppSettingsService {
     AppStorage.setOrCreate<TabletopOrientation>(KEY_TABLETOP_ORIENTATION, 'face_to_face');
     AppStorage.setOrCreate<BoardSkinId>(KEY_BOARD_SKIN_ID, 'atelier');
     AppStorage.setOrCreate<PieceSkinId>(KEY_PIECE_SKIN_ID, 'atelier');
+    AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, false);
+    AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, true);
   }
 
   private hydrateFromStore(store: preferences.Preferences): void {
@@ -110,6 +114,12 @@ class AppSettingsService {
       const rawPieceSkin = store.getSync(KEY_PIECE_SKIN_ID, 'atelier') as string;
       const pieceSkin: PieceSkinId = this.isValidPieceSkin(rawPieceSkin) ? rawPieceSkin as PieceSkinId : 'atelier';
 
+      const rawPuzzleStrict = store.getSync(KEY_PUZZLE_STRICT_BEST, false) as boolean;
+      const puzzleStrict: boolean = rawPuzzleStrict === true;
+
+      const rawPuzzleHint = store.getSync(KEY_PUZZLE_HINT_ENABLED, true) as boolean;
+      const puzzleHint: boolean = rawPuzzleHint !== false;
+
       AppStorage.setOrCreate<ThemePreference>(KEY_THEME_PREFERENCE, pref);
       AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, this.resolveEffectiveTheme(pref));
       AppStorage.setOrCreate<number>(KEY_DIFFICULTY_IDX, diffIdx);
@@ -118,6 +128,8 @@ class AppSettingsService {
       AppStorage.setOrCreate<TabletopOrientation>(KEY_TABLETOP_ORIENTATION, orient);
       AppStorage.setOrCreate<BoardSkinId>(KEY_BOARD_SKIN_ID, boardSkin);
       AppStorage.setOrCreate<PieceSkinId>(KEY_PIECE_SKIN_ID, pieceSkin);
+      AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, puzzleStrict);
+      AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, puzzleHint);
     } catch (_err) {
       this.writeDefaultsToAppStorage();
     }
@@ -242,7 +254,25 @@ class AppSettingsService {
     this.persistValue(KEY_PIECE_SKIN_ID, skinId);
   }
 
-  private persistValue(key: string, value: string | number): void {
+  getPuzzleStrictBestMove(): boolean {
+    return AppStorage.get<boolean>(KEY_PUZZLE_STRICT_BEST) ?? false;
+  }
+
+  setPuzzleStrictBestMove(strict: boolean): void {
+    AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, strict);
+    this.persistValue(KEY_PUZZLE_STRICT_BEST, strict);
+  }
+
+  getPuzzleHintEnabled(): boolean {
+    return AppStorage.get<boolean>(KEY_PUZZLE_HINT_ENABLED) ?? true;
+  }
+
+  setPuzzleHintEnabled(enabled: boolean): void {
+    AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, enabled);
+    this.persistValue(KEY_PUZZLE_HINT_ENABLED, enabled);
+  }
+
+  private persistValue(key: string, value: string | number | boolean): void {
     if (!this.prefStore) {
       return;
     }

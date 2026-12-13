@@ -302,13 +302,13 @@ export interface AtelierThemeColors {
 }
 
 /**
- * 浅色主题：素影（Sunlit Atelier — 日光石灰华画廊摄影 × 深松柏青单一强调色）
+ * 浅色主题：素影（Sunlit Atelier — 晨曦珍珠雾海与玉青丝绸浪涛 × 深松柏青单一强调色）
  */
 export const LIGHT_THEME: AtelierThemeColors = {
   mode: 'light',
   isDark: false,
 
-  canvasBg: '#EAE6DE',
+  canvasBg: '#E5ECE8',
   heroTitleColor: '#1E2320',
   heroSubtitleColor: 'rgba(30, 35, 32, 0.66)',
   heroTagColor: '#23594C',

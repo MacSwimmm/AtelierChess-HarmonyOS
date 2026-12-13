@@ -117,6 +117,7 @@ export struct ChessBoardCanvas {
 
   // 动画代数防抖与状态追踪
   private pendingSyncTimer: number = -1;
+  private rimSheenTimer: number = -1;
   private animTimers: number[] = [];
   private animGeneration: number = 0;
   private lastAnimatedSeq: number = 0;
@@ -124,13 +125,26 @@ export struct ChessBoardCanvas {
   private hiddenDestRook: SquareCoord | undefined = undefined;
 
   aboutToAppear(): void {
-    setTimeout(() => {
-      this.rimSheenSweep = true;
+    const uiCtx = this.getUIContext();
+    this.rimSheenTimer = setTimeout(() => {
+      this.rimSheenTimer = -1;
+      uiCtx.animateTo({
+        duration: 6800,
+        curve: Curve.EaseInOut,
+        iterations: -1,
+        playMode: PlayMode.Alternate
+      }, () => {
+        this.rimSheenSweep = true;
+      });
     }, 120);
   }
 
   aboutToDisappear(): void {
     this.clearScheduledTimers();
+    if (this.rimSheenTimer !== -1) {
+      clearTimeout(this.rimSheenTimer);
+      this.rimSheenTimer = -1;
+    }
     if (this.pendingSyncTimer !== -1) {
       clearTimeout(this.pendingSyncTimer);
       this.pendingSyncTimer = -1;
@@ -523,29 +537,27 @@ export struct ChessBoardCanvas {
         .onReady(() => {
           this.isFlyReady = true;
         })
-      // 6. 棋盘顶边「浮光掠影」极慢流金扫光（6.8s 纯 GPU 平移，模拟阳光掠过棋盘切边）
-      Row()
-        .width(this.boardSize * 0.44)
-        .height(1.8)
-        .linearGradient({
-          angle: 90,
-          colors: [
-            ['rgba(255, 255, 255, 0.0)', 0.0],
-            [this.t().isDark ? 'rgba(243, 207, 116, 0.85)' : 'rgba(255, 245, 210, 0.96)', 0.5],
-            ['rgba(255, 255, 255, 0.0)', 1.0]
-          ]
-        })
-        .translate({
-          x: this.rimSheenSweep ? this.boardSize * 0.72 : -this.boardSize * 0.20,
-          y: 0.6
-        })
-        .animation({
-          duration: 6800,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-        .hitTestBehavior(HitTestMode.None)
+      // 6. 棋盘顶边「浮光掠影」极慢流金扫光（独立平移容器 + 显式 animateTo，尺寸/主题变化不触发抽搐）
+      Stack() {
+        Row()
+          .width('100%')
+          .height(1.8)
+          .linearGradient({
+            angle: 90,
+            colors: [
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              [this.t().isDark ? 'rgba(243, 207, 116, 0.85)' : 'rgba(255, 245, 210, 0.96)', 0.5],
+              ['rgba(255, 255, 255, 0.0)', 1.0]
+            ]
+          })
+      }
+      .width('44%')
+      .height(2)
+      .translate({
+        x: this.rimSheenSweep ? '155%' : '-45%',
+        y: 0.6
+      })
+      .hitTestBehavior(HitTestMode.None)
     }
     .width(this.boardSize)
     .height(this.boardSize)

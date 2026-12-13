@@ -9,6 +9,7 @@ export interface StockfishMoveResult {
 }
 
 export const initEngine: () => boolean;
+export const initEngineAsync: () => Promise<boolean>;
 export const newGame: () => void;
 export const stopSearch: () => void;
 export const getEngineVersion: () => string;

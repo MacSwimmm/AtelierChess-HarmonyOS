@@ -138,6 +138,9 @@ struct Index {
   @StorageProp('tabletopOrientation') tabletopOrientation: TabletopOrientation = 'face_to_face';
   @StorageProp('boardSkinId') @Watch('onSkinChanged') boardSkinId: BoardSkinId = 'atelier';
   @StorageProp('pieceSkinId') @Watch('onSkinChanged') pieceSkinId: PieceSkinId = 'atelier';
+  // 每日题库与残局偏好：默认自由破局（不强制唯一最优解）+ 可开关最优解法提示
+  @StorageProp('puzzleStrictBestMove') puzzleStrictBestMove: boolean = false;
+  @StorageProp('puzzleHintEnabled') puzzleHintEnabled: boolean = true;
 
   // 未完棋局持久化摘要（由 GameSessionService 实时同步）
   @StorageProp('hasSavedGame') hasSavedGame: boolean = false;
@@ -184,7 +187,12 @@ struct Index {
   @State private puzzleFeedbackText: string = '';
   @State private puzzleFeedbackIsError: boolean = false;
   @State private isPuzzleBusy: boolean = false;
+  @State private puzzleDiverged: boolean = false;
+  @State private puzzleHintTogglePressed: boolean = false;
   private puzzleTimer: number = -1;
+  private puzzleSearchToken: number = 0;
+  private puzzleStartMaterialBalance: number = 0;
+  private puzzlePlayerMovesCount: number = 0;
 
   // 首页次级玻璃按钮按压状态 + 海洋双棋子轻触拨动序号
   @State private local2pBtnPressed: boolean = false;
@@ -288,7 +296,8 @@ struct Index {
     this.dailyPuzzle = lichessPuzzleService.getCurrentDailyPuzzle();
     this.syncFromEngine();
     this.syncStatusBarColor();
-    stockfishService.ensureInitialized();
+    // 后台异步预热 Stockfish 原生引擎，避免冷启动阻塞主线程
+    stockfishService.prewarmAsync();
 
     // 注册后台落盘钩子至 gameSessionService 单例，供 EntryAbility.onBackground 在进程回收前保存棋局与棋钟
     gameSessionService.registerBackgroundFlushHook(() => {
@@ -346,10 +355,12 @@ struct Index {
     this.aiSearchToken++;
     this.hintSearchToken++;
     this.analysisRunToken++;
+    this.puzzleSearchToken++;
     this.isAiThinking = false;
     this.isHintLoading = false;
     this.isAnalyzingGame = false;
     this.isEvaluatingDrawOffer = false;
+    this.isPuzzleBusy = false;
     stockfishService.stopSearch();
   }
 
@@ -907,7 +918,14 @@ struct Index {
     this.engine.loadFen(puzzle.fen);
     this.puzzleStep = 0;
     this.puzzleSolvedCurrent = false;
-    this.puzzleFeedbackText = puzzle.themeTag;
+    this.puzzleDiverged = false;
+    this.puzzlePlayerMovesCount = 0;
+    this.puzzleSearchToken++;
+    const startMat = this.engine.getMaterialSummary();
+    this.puzzleStartMaterialBalance = puzzle.playerColor === 'w' ? startMat.whiteAdvantage : -startMat.whiteAdvantage;
+    this.puzzleFeedbackText = this.puzzleStrictBestMove
+      ? `${puzzle.themeTag} · 仅最优解`
+      : `${puzzle.themeTag} · 自由破局`;
     this.puzzleFeedbackIsError = false;
     this.isPuzzleBusy = false;
     this.replayPly = -1;
@@ -1230,7 +1248,7 @@ struct Index {
     if (this.gameMode === 'ai' && (this.isAiThinking || this.currentTurn !== this.humanColor)) {
       return;
     }
-    if (this.gameMode === 'puzzle' && this.currentTurn !== this.getCurrentPuzzle().playerColor) {
+    if (this.gameMode === 'puzzle' && (this.puzzleSolvedCurrent || this.currentTurn !== this.getCurrentPuzzle().playerColor)) {
       return;
     }
 
@@ -1279,8 +1297,29 @@ struct Index {
     }
   }
 
+  private previewSanForUci(uci: string): string {
+    if (uci.length < 4) {
+      return '';
+    }
+    const probe = new ChessEngine();
+    probe.loadFen(this.engine.toFen());
+    const legal = probe.findLegalMoveByUci(uci);
+    if (!legal) {
+      return '';
+    }
+    return probe.makeMove(legal).san;
+  }
+
   private executePlayerMove(move: ChessMove): void {
     const movedColor = move.piece.color;
+    // 残局模式下在落子前解析参考最优解 SAN，供自由破局开启提示时温和展示
+    let expectedBestSan = '';
+    if (this.gameMode === 'puzzle' && !this.puzzleDiverged) {
+      const expectedUci = this.getCurrentPuzzle().solutionUci[this.puzzleStep] ?? '';
+      if (expectedUci.length >= 4) {
+        expectedBestSan = this.previewSanForUci(expectedUci);
+      }
+    }
     // 落子瞬间立即作废并复位正在计算中的提示请求（修复提示按钮永久失效 & 双人模式旧箭头画到新局面）
     this.cancelPendingHint();
     this.dismissCoachBanner();
@@ -1294,7 +1333,7 @@ struct Index {
     this.syncFromEngine();
 
     if (this.gameMode === 'puzzle') {
-      this.handlePuzzleMoveResult(record.uci);
+      this.handlePuzzleMoveResult(record.uci, expectedBestSan);
       return;
     }
 
@@ -1306,29 +1345,46 @@ struct Index {
     }
   }
 
-  private handlePuzzleMoveResult(playedUci: string): void {
-    const puzzle = this.getCurrentPuzzle();
-    const expectedUci = puzzle.solutionUci[this.puzzleStep] ?? '';
-    const isDirectMate = this.engine.getGameStatus() === 'checkmate';
+  private completePuzzleSolved(puzzle: ChessPuzzle, headlineText: string): void {
+    this.puzzleSolvedCurrent = true;
+    this.puzzleFeedbackIsError = false;
+    this.puzzleFeedbackText = headlineText;
+    this.isPuzzleBusy = false;
+    chessStatsService.markPuzzleSolved(puzzle.id);
+    if (this.isDailyPuzzleRun) {
+      chessStatsService.markDailyPuzzleSolved(getTodayDateKey());
+    }
+    this.clearPuzzleTimer();
+    this.puzzleTimer = setTimeout(() => {
+      this.showResultSheet = true;
+    }, 560);
+  }
 
-    if (playedUci === expectedUci || isDirectMate) {
+  private handlePuzzleMoveResult(playedUci: string, expectedBestSan: string): void {
+    const puzzle = this.getCurrentPuzzle();
+    const expectedUci = !this.puzzleDiverged ? (puzzle.solutionUci[this.puzzleStep] ?? '') : '';
+    const isDirectMate = this.engine.getGameStatus() === 'checkmate';
+    this.puzzlePlayerMovesCount++;
+
+    // 1. 无论是否按标准剧本，只要一步将杀对手即立刻通关
+    if (isDirectMate) {
+      this.completePuzzleSolved(
+        puzzle,
+        this.puzzleDiverged ? '✦ 自由绝杀通关！精彩变招' : '✦ 绝杀通关！精妙战术'
+      );
+      return;
+    }
+
+    // 2. 仍在标准解主线且命中标准最优解
+    if (!this.puzzleDiverged && playedUci === expectedUci) {
       this.puzzleStep++;
       this.puzzleFeedbackIsError = false;
-      if (this.puzzleStep >= puzzle.solutionUci.length || isDirectMate) {
-        this.puzzleSolvedCurrent = true;
-        this.puzzleFeedbackText = isDirectMate ? '✦ 绝杀通关！精妙战术' : '✦ 战术破解！精准制胜';
-        chessStatsService.markPuzzleSolved(puzzle.id);
-        if (this.isDailyPuzzleRun) {
-          chessStatsService.markDailyPuzzleSolved(getTodayDateKey());
-        }
-        this.clearPuzzleTimer();
-        this.puzzleTimer = setTimeout(() => {
-          this.showResultSheet = true;
-        }, 560);
+      if (this.puzzleStep >= puzzle.solutionUci.length) {
+        this.completePuzzleSolved(puzzle, '✦ 战术破解！精准制胜');
         return;
       }
 
-      // 多步残局：自动播放对手唯一应着
+      // 多步残局：自动播放对手标准应着
       this.puzzleFeedbackText = '✦ 妙手！对手被迫应着…';
       this.isPuzzleBusy = true;
       const replyUci = puzzle.solutionUci[this.puzzleStep];
@@ -1344,19 +1400,205 @@ struct Index {
           this.puzzleFeedbackText = '继续找出最佳续着！';
         }
       }, 520);
-    } else {
-      // 走错：短暂提示并退回该手重试
+      return;
+    }
+
+    // 3. 开启「仅最优解」严格模式时：提示并撤回重试
+    if (this.puzzleStrictBestMove) {
       this.puzzleFeedbackIsError = true;
-      this.puzzleFeedbackText = '✕ 并非最佳解法，已撤回请再试';
+      this.puzzleFeedbackText = this.puzzleHintEnabled
+        ? '✕ 并非标准最优解，已撤回（可点提示或切自由破局）'
+        : '✕ 并非标准最优解，已撤回请再试';
       this.isPuzzleBusy = true;
       this.clearPuzzleTimer();
       this.puzzleTimer = setTimeout(() => {
         this.isPuzzleBusy = false;
         this.engine.undoMove();
+        if (this.puzzlePlayerMovesCount > 0) {
+          this.puzzlePlayerMovesCount--;
+        }
         this.moveAnimSeq = 0;
         this.syncFromEngine();
       }, 540);
+      return;
     }
+
+    // 4. 默认「自由破局」模式：接受任意合法着法，绝不强制撤回，由 Stockfish 引擎实时接招
+    if (this.engine.isGameOver()) {
+      this.puzzleDiverged = true;
+      this.puzzleFeedbackIsError = true;
+      this.puzzleFeedbackText = '局面成和未能制胜 · 可点「悔棋」或「重试」';
+      return;
+    }
+
+    const justDiverged = !this.puzzleDiverged;
+    this.puzzleDiverged = true;
+    this.puzzleFeedbackIsError = false;
+    this.isPuzzleBusy = true;
+    this.puzzleFeedbackText = (justDiverged && this.puzzleHintEnabled && expectedBestSan.length > 0)
+      ? `自由破局继续（参考最优 ${expectedBestSan}）· 对手思考中…`
+      : '自由破局 · 对手思考应着中…';
+
+    const token = ++this.puzzleSearchToken;
+    const fenAfterPlayer = this.engine.toFen();
+    const isMatePuzzle = puzzle.category === 'mate' || puzzle.themeTag.includes('杀');
+    const requiredPlayerMoves = Math.max(1, Math.ceil(puzzle.solutionUci.length / 2));
+
+    stockfishService.evaluatePositionQuick(fenAfterPlayer, 11, 240).then((res) => {
+      if (
+        token !== this.puzzleSearchToken ||
+        this.currentScreen !== 'game' ||
+        this.gameMode !== 'puzzle' ||
+        this.engine.toFen() !== fenAfterPlayer
+      ) {
+        return;
+      }
+
+      const playerSign = puzzle.playerColor === 'w' ? 1 : -1;
+      const playerEvalCp = res.ok ? res.evalWhiteCp * playerSign : 0;
+      const mat = this.engine.getMaterialSummary();
+      const currentMat = puzzle.playerColor === 'w' ? mat.whiteAdvantage : -mat.whiteAdvantage;
+      const matGain = currentMat - this.puzzleStartMaterialBalance;
+
+      // 非杀棋战术题：自由变招已走出同等步数且确立决定性胜势（>= +4.2 兵，或净赚 >= 3 分且 >= +2.8 兵）即通关
+      if (
+        !isMatePuzzle &&
+        res.ok &&
+        this.puzzlePlayerMovesCount >= requiredPlayerMoves &&
+        (playerEvalCp >= 420 || (matGain >= 3 && playerEvalCp >= 280))
+      ) {
+        this.completePuzzleSolved(puzzle, '✦ 自由破局通关！已确立制胜优势');
+        return;
+      }
+
+      const replyMove = (res.ok && res.bestMoveUci.length >= 4)
+        ? (this.engine.findLegalMoveByUci(res.bestMoveUci) ?? this.engine.pickHeuristicFallbackMove())
+        : this.engine.pickHeuristicFallbackMove();
+
+      if (!replyMove) {
+        this.isPuzzleBusy = false;
+        this.syncFromEngine();
+        return;
+      }
+
+      this.clearPuzzleTimer();
+      this.puzzleTimer = setTimeout(() => {
+        if (
+          token !== this.puzzleSearchToken ||
+          this.currentScreen !== 'game' ||
+          this.gameMode !== 'puzzle' ||
+          this.engine.toFen() !== fenAfterPlayer
+        ) {
+          return;
+        }
+        this.isPuzzleBusy = false;
+        this.engine.makeMove(replyMove);
+        this.moveAnimSeq++;
+        this.syncFromEngine();
+
+        if (this.engine.isGameOver()) {
+          this.puzzleFeedbackIsError = true;
+          this.puzzleFeedbackText = this.engine.getGameStatus() === 'checkmate'
+            ? '被对手反杀 · 点「悔棋」调整或「重试」'
+            : '局面成和 · 点「悔棋」调整或「重试」';
+        } else if (res.ok && playerEvalCp >= 260) {
+          this.puzzleFeedbackIsError = false;
+          this.puzzleFeedbackText = isMatePuzzle
+            ? '自由破局 · 你占据大优，继续完成绝杀！'
+            : '自由破局 · 胜势在握，继续扩大战果！';
+        } else if (res.ok && playerEvalCp <= -150) {
+          this.puzzleFeedbackIsError = true;
+          this.puzzleFeedbackText = this.puzzleHintEnabled
+            ? '局势偏劣 · 可点「悔棋」重选或点「提示」'
+            : '局势偏劣 · 可点「悔棋」调整着法';
+        } else {
+          this.puzzleFeedbackIsError = false;
+          this.puzzleFeedbackText = (justDiverged && this.puzzleHintEnabled && expectedBestSan.length > 0)
+            ? `自由破局继续（上步参考最优 ${expectedBestSan}）`
+            : '自由破局 · 轮到你继续行棋';
+        }
+      }, 260);
+    }).catch(() => {
+      if (token === this.puzzleSearchToken) {
+        this.isPuzzleBusy = false;
+        this.puzzleFeedbackText = '自由破局 · 轮到你继续行棋';
+      }
+    });
+  }
+
+  private handlePuzzleUndo(): void {
+    if (this.gameMode !== 'puzzle' || !this.engine.canUndo()) {
+      return;
+    }
+    this.clearPuzzleTimer();
+    this.cancelPendingHint();
+    this.puzzleSearchToken++;
+    this.isPuzzleBusy = false;
+    this.puzzleSolvedCurrent = false;
+    this.showResultSheet = false;
+    this.selectedSquare = undefined;
+    this.legalTargets = [];
+    this.hintMove = undefined;
+    this.pendingPromotionMoves = [];
+    this.moveAnimSeq = 0;
+
+    const puzzle = this.getCurrentPuzzle();
+    // 若当前已轮到玩家（对手已应着），回退两半步；否则（对手尚未应着或停在玩家落子后）回退一半步
+    if (this.engine.getTurn() === puzzle.playerColor) {
+      this.engine.undoMove();
+      if (this.engine.canUndo() && this.engine.getTurn() !== puzzle.playerColor) {
+        this.engine.undoMove();
+      }
+    } else {
+      this.engine.undoMove();
+    }
+
+    const uciHist = this.engine.getUciHistory();
+    let matchesPrefix = uciHist.length <= puzzle.solutionUci.length;
+    if (matchesPrefix) {
+      for (let i = 0; i < uciHist.length; i++) {
+        if (uciHist[i] !== puzzle.solutionUci[i]) {
+          matchesPrefix = false;
+          break;
+        }
+      }
+    }
+    this.puzzleDiverged = !matchesPrefix;
+    this.puzzleStep = matchesPrefix ? uciHist.length : 0;
+    this.puzzlePlayerMovesCount = Math.ceil(uciHist.length / 2);
+    this.puzzleFeedbackIsError = false;
+    this.puzzleFeedbackText = this.puzzleDiverged
+      ? '已悔棋 · 继续自由破局'
+      : (this.puzzleStrictBestMove ? `${puzzle.themeTag} · 仅最优解` : `${puzzle.themeTag} · 自由破局`);
+    this.syncFromEngine();
+  }
+
+  private requestPuzzleHint(): void {
+    if (!this.puzzleHintEnabled) {
+      this.showStripNotice('已关闭最优解法提示，点右上 ✦ 可随时开启', 2600, false);
+      return;
+    }
+    if (this.puzzleSolvedCurrent || this.isPuzzleBusy) {
+      return;
+    }
+    const puzzle = this.getCurrentPuzzle();
+    if (!this.puzzleDiverged) {
+      const expected = puzzle.solutionUci[this.puzzleStep];
+      if (expected) {
+        const move = this.engine.findLegalMoveByUci(expected);
+        if (move) {
+          this.hintMove = move;
+          this.puzzleFeedbackIsError = false;
+          this.puzzleFeedbackText = puzzle.hintText;
+          this.boardVersion++;
+          return;
+        }
+      }
+    }
+    // 自由破局偏离剧本后，调用 Stockfish 实时算出当前局面最优解箭头
+    this.puzzleFeedbackIsError = false;
+    this.puzzleFeedbackText = '正在为你推演当前局面最优解…';
+    this.requestHint();
   }
 
   /**
@@ -1508,6 +1750,10 @@ struct Index {
         const move = this.engine.findLegalMoveByUci(res.bestMoveUci);
         if (move) {
           this.hintMove = move;
+          if (this.gameMode === 'puzzle') {
+            this.puzzleFeedbackIsError = false;
+            this.puzzleFeedbackText = '✦ 已在棋盘标出当前局面最优解箭头';
+          }
           this.boardVersion++;
         }
       } else {
@@ -1880,22 +2126,14 @@ struct Index {
 
     if (actionId === 'undo') {
       this.handleUndo();
+    } else if (actionId === 'puzzle_undo') {
+      this.handlePuzzleUndo();
     } else if (actionId === 'hint') {
       this.requestHint();
     } else if (actionId === 'match_actions') {
       this.showMatchActionsSheet = true;
     } else if (actionId === 'puzzle_hint') {
-      const puzzle = this.getCurrentPuzzle();
-      const expected = puzzle.solutionUci[this.puzzleStep];
-      if (expected) {
-        const move = this.engine.findLegalMoveByUci(expected);
-        if (move) {
-          this.hintMove = move;
-          this.puzzleFeedbackIsError = false;
-          this.puzzleFeedbackText = puzzle.hintText;
-          this.boardVersion++;
-        }
-      }
+      this.requestPuzzleHint();
     } else if (actionId === 'puzzles') {
       this.showPuzzleBrowser = true;
     } else if (actionId === 'next_puzzle') {
@@ -1928,18 +2166,23 @@ struct Index {
       ];
     }
     if (this.gameMode === 'puzzle') {
-      return [
+      const canPuzzleUndo = this.engine.canUndo() && !this.puzzleSolvedCurrent;
+      const items: GlassDockAction[] = [
         { id: 'puzzles', symbol: '▤', label: '选题' },
-        {
-          id: 'puzzle_hint',
-          symbol: '✦',
-          label: '提示',
-          active: this.hintMove !== undefined,
-          disabled: this.puzzleSolvedCurrent || this.isPuzzleBusy
-        },
-        { id: 'reset', symbol: '↻', label: '重试' },
-        { id: 'next_puzzle', symbol: '▸', label: '下一题', active: this.puzzleSolvedCurrent }
+        { id: 'puzzle_undo', symbol: '↶', label: '悔棋', disabled: !canPuzzleUndo }
       ];
+      if (this.puzzleHintEnabled) {
+        items.push({
+          id: 'puzzle_hint',
+          symbol: this.isHintLoading ? '◌' : '✦',
+          label: this.isHintLoading ? '推演' : '提示',
+          active: this.hintMove !== undefined,
+          disabled: this.puzzleSolvedCurrent || this.isPuzzleBusy || this.isHintLoading
+        });
+      }
+      items.push({ id: 'reset', symbol: '↻', label: '重试' });
+      items.push({ id: 'next_puzzle', symbol: '▸', label: '下一题', active: this.puzzleSolvedCurrent });
+      return items;
     }
     const canUndo = this.engine.canUndo() && !this.isHintLoading && !this.isMatchEnded();
     if (this.gameMode === 'ai') {
@@ -2787,8 +3030,80 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 8, right: 8 })
 
+        // 残局模式专属：一键开关「最优解法提示」（✦），随时开启或关闭提示
+        if (this.gameMode === 'puzzle' && this.replayPly < 0) {
+          Stack({ alignContent: Alignment.Center }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Text('✦')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(
+                  this.puzzleHintEnabled
+                    ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                    : this.t().inkMuted
+                )
+            }
+            .width(34)
+            .height(34)
+            .borderRadius(AtelierMetrics.PILL_RADIUS)
+            .backgroundEffect({
+              radius: glassBlurRadius(false, this.t().isDark),
+              saturation: glassSaturation(this.t()),
+              brightness: glassBrightness(this.t()),
+              color: this.puzzleHintEnabled
+                ? this.t().accentSoftFill
+                : (this.puzzleHintTogglePressed ? this.t().glassClearPressed : this.t().glassClearFill)
+            })
+            .border({
+              width: this.puzzleHintEnabled ? 1.0 : 0,
+              color: this.puzzleHintEnabled ? this.t().accentSoftBorder : Color.Transparent
+            })
+            .shadow({
+              radius: this.puzzleHintEnabled ? 16 : 14,
+              color: this.puzzleHintEnabled ? this.t().accentGlow : this.t().glassShadow,
+              offsetX: 0,
+              offsetY: 5
+            })
+
+            GlassOpticalRim({
+              themeMode: this.themeMode,
+              cornerRadius: AtelierMetrics.PILL_RADIUS,
+              specularWidth: '54%',
+              causticWidth: '38%'
+            })
+              .hitTestBehavior(HitTestMode.None)
+          }
+          .width(34)
+          .height(34)
+          .margin({ right: 6 })
+          .scale({ x: this.puzzleHintTogglePressed ? 0.90 : 1.0, y: this.puzzleHintTogglePressed ? 0.90 : 1.0 })
+          .animation({
+            duration: this.puzzleHintTogglePressed ? 90 : 360,
+            curve: this.puzzleHintTogglePressed ? Curve.EaseOut : curves.springMotion(0.36, 0.74)
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.puzzleHintTogglePressed = true;
+              feedbackService.tap();
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.puzzleHintTogglePressed = false;
+            }
+          })
+          .onClick(() => {
+            const next = !this.puzzleHintEnabled;
+            appSettingsService.setPuzzleHintEnabled(next);
+            if (!next) {
+              this.cancelPendingHint();
+              this.boardVersion++;
+              this.showStripNotice('已关闭最优解法提示 · 纯粹独立思考', 2600, false);
+            } else {
+              this.showStripNotice('已开启最优解法提示 · 底栏可随时点「提示」', 2600, true);
+            }
+          })
+        }
+
         // 专业模式专属：态势透视镜开关（◎），普通模式下完全隐藏保持棋盘纯净
-        if (this.proModeEnabled) {
+        if (this.proModeEnabled && this.gameMode !== 'puzzle') {
           Stack({ alignContent: Alignment.Center }) {
             Stack({ alignContent: Alignment.Center }) {
               Text('◎')
@@ -2828,6 +3143,7 @@ struct Index {
               specularWidth: '54%',
               causticWidth: '38%'
             })
+              .hitTestBehavior(HitTestMode.None)
           }
           .width(34)
           .height(34)
@@ -2862,7 +3178,7 @@ struct Index {
               this.replayPly >= 0
                 ? `${this.replayPly}/${this.moveHistory.length}`
                 : (this.gameMode === 'puzzle'
-                  ? (this.isDailyPuzzleRun ? '每日' : `${this.currentPuzzleIdx + 1}/${this.allPuzzles.length}`)
+                  ? (this.puzzleStrictBestMove ? '仅最优' : '自由解')
                   : (this.gameMode === 'ai'
                     ? (this.proModeEnabled ? this.evalLabel : this.getFriendlyEvalLabel())
                     : `#${this.moveNumber}`))
@@ -2893,11 +3209,23 @@ struct Index {
             specularWidth: '60%',
             causticWidth: '42%'
           })
+            .hitTestBehavior(HitTestMode.None)
         }
         .width(66)
         .height(34)
         .onClick(() => {
-          if (this.gameMode === 'ai' && this.replayPly < 0) {
+          if (this.gameMode === 'puzzle' && this.replayPly < 0) {
+            feedbackService.tap();
+            const nextStrict = !this.puzzleStrictBestMove;
+            appSettingsService.setPuzzleStrictBestMove(nextStrict);
+            this.showStripNotice(
+              nextStrict
+                ? '已切「仅最优解」· 仅接受标准答案，走偏将撤回'
+                : '已切「自由破局」· 任意合理走法均可继续由引擎应战',
+              3200,
+              true
+            );
+          } else if (this.gameMode === 'ai' && this.replayPly < 0) {
             feedbackService.tap();
             this.showStripNotice(this.getFriendlyEvalDetail(), 3600, true);
           }
@@ -3960,10 +4288,18 @@ struct Index {
             .width('100%')
           }
 
-          // 分组一：对弈体验（专业模式开关）
+          // 分组一：对弈体验（专业模式 + 每日题库解法模式与提示开关）
           this.SettingsSectionLabel('对弈体验  ·  PLAY MODE')
           LiquidGlassCard({ themeMode: this.themeMode }) {
             this.SettingsToggleRow('pro')
+            Divider()
+              .strokeWidth(0.6)
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
+            this.SettingsToggleRow('puzzle_strict')
+            Divider()
+              .strokeWidth(0.6)
+              .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
+            this.SettingsToggleRow('puzzle_hint')
           }
 
           // 分组二：触感与声音
@@ -4120,13 +4456,18 @@ struct Index {
   }
 
   /**
-   * 设置开关行（kind: 'haptic' | 'sound' | 'pro'），直接读取组件状态以保证响应式刷新
+   * 设置开关行（kind: 'haptic' | 'sound' | 'pro' | 'puzzle_strict' | 'puzzle_hint'），直接读取组件状态以保证响应式刷新
    */
   @Builder
   SettingsToggleRow(kind: string) {
     Row({ space: 14 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Text(kind === 'haptic' ? '≈' : (kind === 'sound' ? '♪' : '◎'))
+        Text(
+          kind === 'haptic' ? '≈'
+            : (kind === 'sound' ? '♪'
+              : (kind === 'pro' ? '◎'
+                : (kind === 'puzzle_strict' ? '♛' : '✦')))
+        )
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
@@ -4137,7 +4478,12 @@ struct Index {
       .backgroundColor(this.t().accentSoftFill)
 
       Column({ space: 2 }) {
-        Text(kind === 'haptic' ? '振动反馈' : (kind === 'sound' ? '落子音效' : '专业模式'))
+        Text(
+          kind === 'haptic' ? '振动反馈'
+            : (kind === 'sound' ? '落子音效'
+              : (kind === 'pro' ? '专业模式'
+                : (kind === 'puzzle_strict' ? '题库仅认最优解' : '题库最优解法提示')))
+        )
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.t().inkPrimary)
@@ -4146,7 +4492,11 @@ struct Index {
             ? '按键轻触与棋子落盘时的细腻马达触感'
             : (kind === 'sound'
               ? '棋子落到棋盘上清脆的“哒”声'
-              : '开启精准引擎分值、搜索深度与态势透视镜（红框/火力/落点安危）')
+              : (kind === 'pro'
+                ? '开启精准引擎分值、搜索深度与态势透视镜（红框/火力/落点安危）'
+                : (kind === 'puzzle_strict'
+                  ? '关闭时允许自由破局，任意合理变招由引擎接招，不再死板撤回'
+                  : '在每日一题与残局中显示最优解提示按钮与参考着法')))
         )
           .fontSize(11.5)
           .fontColor(this.t().inkMuted)
@@ -4155,7 +4505,10 @@ struct Index {
       .layoutWeight(1)
 
       LiquidGlassToggle({
-        isOn: kind === 'haptic' ? this.hapticEnabled : (kind === 'sound' ? this.soundEnabled : this.proModeEnabled),
+        isOn: kind === 'haptic' ? this.hapticEnabled
+          : (kind === 'sound' ? this.soundEnabled
+            : (kind === 'pro' ? this.proModeEnabled
+              : (kind === 'puzzle_strict' ? this.puzzleStrictBestMove : this.puzzleHintEnabled))),
         themeMode: this.themeMode,
         onToggle: (next: boolean) => {
           if (kind === 'haptic') {
@@ -4163,12 +4516,22 @@ struct Index {
           } else if (kind === 'sound') {
             feedbackService.tap();
             feedbackService.setSoundEnabled(next);
-          } else {
+          } else if (kind === 'pro') {
             feedbackService.setProModeEnabled(next);
             if (!next && this.tacticalSightEnabled) {
               this.tacticalSightEnabled = false;
             }
             this.boardVersion++;
+          } else if (kind === 'puzzle_strict') {
+            feedbackService.tap();
+            appSettingsService.setPuzzleStrictBestMove(next);
+          } else {
+            feedbackService.tap();
+            appSettingsService.setPuzzleHintEnabled(next);
+            if (!next) {
+              this.cancelPendingHint();
+              this.boardVersion++;
+            }
           }
         }
       })
@@ -4411,6 +4774,72 @@ struct Index {
                 feedbackService.tap();
                 this.startDailyPuzzle();
               })
+
+              Divider()
+                .strokeWidth(0.6)
+                .color(this.t().isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(28, 36, 32, 0.08)')
+
+              // 每日题库解题偏好：自由破局 vs 仅最优解 + 最优解法提示开关
+              Row({ space: 8 }) {
+                Row({ space: 6 }) {
+                  Text(this.puzzleStrictBestMove ? '仅最优解' : '自由破局')
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(
+                      this.puzzleStrictBestMove
+                        ? this.t().inkPrimary
+                        : (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                    )
+                  Text(this.puzzleStrictBestMove ? '· 严格' : '· 不死板')
+                    .fontSize(10.5)
+                    .fontColor(this.t().inkMuted)
+                }
+                .layoutWeight(1)
+                .justifyContent(FlexAlign.Center)
+                .height(32)
+                .borderRadius(AtelierMetrics.PILL_RADIUS)
+                .backgroundColor(this.puzzleStrictBestMove ? this.t().segmentTrackBg : this.t().accentSoftFill)
+                .border({
+                  width: 0.8,
+                  color: this.puzzleStrictBestMove ? this.t().segmentTrackBorder : this.t().accentSoftBorder
+                })
+                .onClick(() => {
+                  feedbackService.tap();
+                  appSettingsService.setPuzzleStrictBestMove(!this.puzzleStrictBestMove);
+                })
+
+                Row({ space: 6 }) {
+                  Text('✦ 最优解提示')
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(
+                      this.puzzleHintEnabled
+                        ? (this.t().isDark ? this.t().accent : this.t().accentDeep)
+                        : this.t().inkMuted
+                    )
+                  Text(this.puzzleHintEnabled ? '开' : '关')
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.puzzleHintEnabled ? this.t().accentTextOnFill : this.t().inkMuted)
+                    .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                    .borderRadius(AtelierMetrics.PILL_RADIUS)
+                    .backgroundColor(this.puzzleHintEnabled ? this.t().accent : this.t().segmentTrackBg)
+                }
+                .layoutWeight(1)
+                .justifyContent(FlexAlign.Center)
+                .height(32)
+                .borderRadius(AtelierMetrics.PILL_RADIUS)
+                .backgroundColor(this.puzzleHintEnabled ? this.t().accentSoftFill : this.t().segmentTrackBg)
+                .border({
+                  width: 0.8,
+                  color: this.puzzleHintEnabled ? this.t().accentSoftBorder : this.t().segmentTrackBorder
+                })
+                .onClick(() => {
+                  feedbackService.tap();
+                  appSettingsService.setPuzzleHintEnabled(!this.puzzleHintEnabled);
+                })
+              }
+              .width('100%')
 
               Divider()
                 .strokeWidth(0.6)

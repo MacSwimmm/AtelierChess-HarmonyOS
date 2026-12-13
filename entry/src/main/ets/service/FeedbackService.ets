@@ -239,34 +239,36 @@ class FeedbackService {
 
   private prepareSoundPool(context: common.UIAbilityContext): void {
     if (
-      !canIUse('SystemCapability.Multimedia.Media.SoundPool') ||
-      !canIUse('SystemCapability.Multimedia.Audio.Core')
+      canIUse('SystemCapability.Multimedia.Media.Core') &&
+      canIUse('SystemCapability.Multimedia.Media.SoundPool') &&
+      canIUse('SystemCapability.Multimedia.Audio.Core')
     ) {
-      return;
+      this.resManager = context.resourceManager;
+      // @SuppressWarnings syscap
+      const rendererInfo: audio.AudioRendererInfo = {
+        usage: audio.StreamUsage.STREAM_USAGE_GAME,
+        rendererFlags: 0
+      };
+      // @SuppressWarnings syscap
+      media.createSoundPool(4, rendererInfo).then((pool: media.SoundPool) => {
+        this.soundPool = pool;
+        pool.on('loadComplete', (soundId: number) => {
+          this.loadedSoundIds.add(soundId);
+          const fileName = this.soundFileMap.get(soundId);
+          if (fileName && this.resManager) {
+            this.resManager.closeRawFd(fileName).catch(() => {});
+            this.soundFileMap.delete(soundId);
+          }
+        });
+        pool.on('error', (err) => {
+          hilog.warn(LOG_DOMAIN, LOG_TAG, 'SoundPool runtime error: %{public}s', JSON.stringify(err));
+        });
+        this.loadRawSound(context, pool, 'piece_move.wav', true);
+        this.loadRawSound(context, pool, 'piece_capture.wav', false);
+      }).catch((err: Error) => {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'createSoundPool failed: %{public}s', err.message);
+      });
     }
-    this.resManager = context.resourceManager;
-    const rendererInfo: audio.AudioRendererInfo = {
-      usage: audio.StreamUsage.STREAM_USAGE_GAME,
-      rendererFlags: 0
-    };
-    media.createSoundPool(4, rendererInfo).then((pool: media.SoundPool) => {
-      this.soundPool = pool;
-      pool.on('loadComplete', (soundId: number) => {
-        this.loadedSoundIds.add(soundId);
-        const fileName = this.soundFileMap.get(soundId);
-        if (fileName && this.resManager) {
-          this.resManager.closeRawFd(fileName).catch(() => {});
-          this.soundFileMap.delete(soundId);
-        }
-      });
-      pool.on('error', (err) => {
-        hilog.warn(LOG_DOMAIN, LOG_TAG, 'SoundPool runtime error: %{public}s', JSON.stringify(err));
-      });
-      this.loadRawSound(context, pool, 'piece_move.wav', true);
-      this.loadRawSound(context, pool, 'piece_capture.wav', false);
-    }).catch((err: Error) => {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'createSoundPool failed: %{public}s', err.message);
-    });
   }
 
   private loadRawSound(context: common.UIAbilityContext, pool: media.SoundPool, fileName: string, isMove: boolean): void {
@@ -293,23 +295,30 @@ class FeedbackService {
 
   private playDropSound(isCapture: boolean): void {
     const pool = this.soundPool;
-    if (!pool || !canIUse('SystemCapability.Multimedia.Audio.Renderer')) {
+    if (!pool) {
       return;
     }
     const soundId = isCapture && this.captureSoundId >= 0 ? this.captureSoundId : this.moveSoundId;
     if (soundId < 0 || !this.loadedSoundIds.has(soundId)) {
       return;
     }
-    const params: media.PlayParameters = {
-      loop: 0,
-      rate: audio.AudioRendererRate.RENDER_RATE_NORMAL,
-      leftVolume: 1.0,
-      rightVolume: 1.0,
-      priority: 1
-    };
-    pool.play(soundId, params).catch(() => {
-      // 静默忽略播放失败
-    });
+    if (
+      canIUse('SystemCapability.Multimedia.Media.SoundPool') &&
+      canIUse('SystemCapability.Multimedia.Audio.Core') &&
+      canIUse('SystemCapability.Multimedia.Audio.Renderer')
+    ) {
+      // @SuppressWarnings syscap
+      const params: media.PlayParameters = {
+        loop: 0,
+        rate: audio.AudioRendererRate.RENDER_RATE_NORMAL,
+        leftVolume: 1.0,
+        rightVolume: 1.0,
+        priority: 1
+      };
+      pool.play(soundId, params).catch(() => {
+        // 静默忽略播放失败
+      });
+    }
   }
 
   release(): void {

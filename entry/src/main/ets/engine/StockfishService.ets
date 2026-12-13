@@ -1,6 +1,7 @@
 /**
  * Stockfish 11 原生 NAPI 服务封装
- * 负责异步调用 C++ Stockfish 引擎，返回最佳着法与实时局面评估值。
+ * 负责异步预热与异步调用 C++ Stockfish 引擎，返回最佳着法与实时局面评估值。
+ * 所有引擎初始化、新局重置与深度搜索均在后台串行工作队列执行，绝不阻塞 ArkTS 主线程。
  */
 import stockfishNapi, { StockfishMoveResult } from 'libstockfish_napi.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -21,21 +22,37 @@ export interface EngineAnalysisResult {
 
 class StockfishServiceImpl {
   private initialized: boolean = false;
+  private initPromise: Promise<boolean> | undefined = undefined;
   private versionLabel: string = 'Stockfish 11';
 
-  public ensureInitialized(): boolean {
+  /**
+   * 后台异步预热原生引擎（用于冷启动 aboutToAppear，零主线程阻塞）
+   */
+  public prewarmAsync(): Promise<boolean> {
     if (this.initialized) {
-      return true;
+      return Promise.resolve(true);
     }
-    try {
-      this.initialized = stockfishNapi.initEngine();
-      this.versionLabel = stockfishNapi.getEngineVersion();
-      hilog.info(LOG_DOMAIN, LOG_TAG, 'Native engine ready: %{public}s', this.versionLabel);
-      return this.initialized;
-    } catch (err) {
-      hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to initialize native Stockfish: %{public}s', JSON.stringify(err));
+    if (this.initPromise !== undefined) {
+      return this.initPromise;
+    }
+    this.initPromise = stockfishNapi.initEngineAsync().then((ready: boolean) => {
+      this.initialized = ready;
+      if (ready) {
+        try {
+          this.versionLabel = stockfishNapi.getEngineVersion();
+        } catch (_err) {
+          // 忽略版本读取异常
+        }
+        hilog.info(LOG_DOMAIN, LOG_TAG, 'Native engine async ready: %{public}s', this.versionLabel);
+      }
+      this.initPromise = undefined;
+      return ready;
+    }).catch((err: Error) => {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to async-init native Stockfish: %{public}s', JSON.stringify(err));
+      this.initPromise = undefined;
       return false;
-    }
+    });
+    return this.initPromise;
   }
 
   public getVersion(): string {
@@ -59,7 +76,6 @@ class StockfishServiceImpl {
   }
 
   public async findBestMove(fen: string, preset: AiDifficultyPreset): Promise<EngineAnalysisResult> {
-    this.ensureInitialized();
     try {
       const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(
         fen,
@@ -67,6 +83,9 @@ class StockfishServiceImpl {
         preset.moveTimeMs,
         preset.searchDepth
       );
+      if (raw.ok) {
+        this.initialized = true;
+      }
       return this.formatResult(raw);
     } catch (err) {
       hilog.error(LOG_DOMAIN, LOG_TAG, 'getBestMoveAsync error: %{public}s', JSON.stringify(err));
@@ -83,9 +102,11 @@ class StockfishServiceImpl {
   }
 
   public async findHintMove(fen: string): Promise<EngineAnalysisResult> {
-    this.ensureInitialized();
     try {
       const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 18, 450, 12);
+      if (raw.ok) {
+        this.initialized = true;
+      }
       return this.formatResult(raw);
     } catch (_err) {
       return {
@@ -101,16 +122,18 @@ class StockfishServiceImpl {
   }
 
   /**
-   * 轻量高速局面评估（用于赛后全盘逐手分析与 AI 提和评估）
+   * 轻量高速局面评估（用于赛后全盘逐手分析、自由残局对手应着与 AI 提和评估）
    */
   public async evaluatePositionQuick(
     fen: string,
     depth: number = 9,
     moveTimeMs: number = 55
   ): Promise<EngineAnalysisResult> {
-    this.ensureInitialized();
     try {
       const raw: StockfishMoveResult = await stockfishNapi.getBestMoveAsync(fen, 20, moveTimeMs, depth);
+      if (raw.ok) {
+        this.initialized = true;
+      }
       return this.formatResult(raw);
     } catch (_err) {
       return {

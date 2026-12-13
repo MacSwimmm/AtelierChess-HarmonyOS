@@ -290,8 +290,8 @@ struct Index {
     this.syncStatusBarColor();
     stockfishService.ensureInitialized();
 
-    // 注册后台落盘钩子，供 EntryAbility.onBackground 在进程回收前保存棋局与棋钟
-    AppStorage.setOrCreate<() => void>('flushActiveGameSession', () => {
+    // 注册后台落盘钩子至 gameSessionService 单例，供 EntryAbility.onBackground 在进程回收前保存棋局与棋钟
+    gameSessionService.registerBackgroundFlushHook(() => {
       if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
         this.persistCurrentGameSession(true);
       }
@@ -314,6 +314,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    gameSessionService.registerBackgroundFlushHook(undefined);
     if (this.currentScreen === 'game' && (this.gameMode === 'ai' || this.gameMode === 'local')) {
       this.persistCurrentGameSession(true);
     }

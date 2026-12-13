@@ -39,8 +39,13 @@ export const KEY_PIECE_SKIN_ID = 'pieceSkinId';
 class AppSettingsService {
   private prefStore: preferences.Preferences | undefined = undefined;
   private appContext: common.ApplicationContext | undefined = undefined;
+  private statusBarUpdater: ((color: string) => void) | undefined = undefined;
   private systemIsDark: boolean = false;
   private initialized: boolean = false;
+
+  registerStatusBarUpdater(updater: ((color: string) => void) | undefined): void {
+    this.statusBarUpdater = updater;
+  }
 
   init(context: common.UIAbilityContext): void {
     if (this.initialized) {
@@ -174,9 +179,8 @@ class AppSettingsService {
     if (pref === 'system') {
       const effective: ThemeMode = nextSystemDark ? 'dark' : 'light';
       AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, effective);
-      const updater = AppStorage.get<(color: string) => void>('updateStatusBarColor');
-      if (updater) {
-        updater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
+      if (this.statusBarUpdater) {
+        this.statusBarUpdater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
       }
     }
   }
@@ -195,9 +199,8 @@ class AppSettingsService {
     AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, effective);
     this.persistValue(KEY_THEME_PREFERENCE, pref);
     this.applyAppColorMode(pref);
-    const updater = AppStorage.get<(color: string) => void>('updateStatusBarColor');
-    if (updater) {
-      updater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
+    if (this.statusBarUpdater) {
+      this.statusBarUpdater(effective === 'dark' ? '#F3EFE8' : '#1D221F');
     }
   }
 

@@ -45,8 +45,8 @@ export default class EntryAbility extends UIAbility {
           const initialTheme = appSettingsService.getEffectiveThemeMode();
           this.applyStatusBarContentColor(initialTheme === 'dark' ? '#F3EFE8' : '#1D221F');
 
-          // 将状态栏颜色切换能力挂载至 AppStorage，供页面切换深浅主题/页面时实时联动
-          AppStorage.setOrCreate<(contentColor: string) => void>('updateStatusBarColor', (color: string) => {
+          // 将状态栏颜色切换回调挂载至 appSettingsService 单例（避免 AppStorage 存放函数触发 140115 校验异常）
+          appSettingsService.registerStatusBarUpdater((color: string) => {
             this.applyStatusBarContentColor(color);
           });
 
@@ -95,6 +95,7 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     this.mainWindowRef = undefined;
+    appSettingsService.registerStatusBarUpdater(undefined);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onWindowStageDestroy');
   }
 
@@ -104,14 +105,7 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     // 进入后台前立即落盘当前进行中的对局与棋钟，防止系统回收进程导致棋局丢失
-    const flushSession = AppStorage.get<() => void>('flushActiveGameSession');
-    if (flushSession) {
-      try {
-        flushSession();
-      } catch (_err) {
-        // 忽略后台存档异常
-      }
-    }
+    gameSessionService.triggerBackgroundFlush();
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onBackground');
   }
 }

@@ -46,7 +46,22 @@ export interface SavedGameSession {
 class GameSessionService {
   private prefStore: preferences.Preferences | undefined = undefined;
   private cachedSession: SavedGameSession | undefined = undefined;
+  private backgroundFlushHook: (() => void) | undefined = undefined;
   private initialized: boolean = false;
+
+  registerBackgroundFlushHook(hook: (() => void) | undefined): void {
+    this.backgroundFlushHook = hook;
+  }
+
+  triggerBackgroundFlush(): void {
+    if (this.backgroundFlushHook) {
+      try {
+        this.backgroundFlushHook();
+      } catch (_err) {
+        // 忽略后台落盘异常
+      }
+    }
+  }
 
   init(context: common.UIAbilityContext): void {
     if (this.initialized) {

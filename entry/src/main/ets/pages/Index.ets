@@ -9,6 +9,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves, display, window } from '@kit.ArkUI';
 import { ChessBoardCanvas } from '../components/ChessBoardCanvas';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
+import { LaunchSplashOverlay } from '../components/LaunchSplashOverlay';
 import { LuminousCausticsLayer } from '../components/LuminousCausticsLayer';
 import {
   CinematicGoldButton,
@@ -273,6 +274,9 @@ struct Index {
   @State private previewBtnPressed: boolean = false;
   // 独立设置页（覆盖在首页/对弈之上，关闭后棋局状态完整保留）
   @State private showSettingsPage: boolean = false;
+  // 冷启动电影级开屏动画（仅启动时播放一次，结束即彻底卸载）
+  @State private showLaunchSplash: boolean = true;
+  private isSplashRevealing: boolean = false;
 
   private readonly difficultyLabels: string[] = AI_DIFFICULTY_PRESETS.map((p: AiDifficultyPreset) => p.label);
   private readonly timeControlLabels: string[] = TIME_CONTROL_PRESETS.map((p: TimeControlPreset) => p.label);
@@ -835,6 +839,7 @@ struct Index {
       this.lastClockTickMs = now;
       if (
         this.isAppInBackground ||
+        this.showLaunchSplash ||
         this.currentScreen !== 'game' ||
         this.isMatchEnded() ||
         this.pendingPromotionMoves.length > 0 ||
@@ -1134,8 +1139,9 @@ struct Index {
   }
 
   private syncStatusBarColor(): void {
-    // 素影日光底 → 深玄武岩松柏文字；影金暗场 → 暖白文字
-    const contentColor = this.themeMode === 'dark' ? '#F3EFE8' : '#1D221F';
+    // 开屏深玉石/暗场幕布统一采用暖白状态栏文字；揭幕后恢复主题配色（素影浅色深松柏 / 影金暗色暖白）
+    const useLightBarText = (this.showLaunchSplash && !this.isSplashRevealing) || this.themeMode === 'dark';
+    const contentColor = useLightBarText ? '#F3EFE8' : '#1D221F';
     try {
       const hostCtx = this.getUIContext().getHostContext();
       if (hostCtx) {
@@ -2648,6 +2654,24 @@ struct Index {
 
       if (this.showPuzzleBrowser) {
         this.PuzzleBrowserView()
+      }
+
+      if (this.showLaunchSplash) {
+        LaunchSplashOverlay({
+          themeMode: this.themeMode,
+          bottomSafeVp: this.getBottomSafeVp(),
+          onRevealStart: () => {
+            this.isSplashRevealing = true;
+            this.syncStatusBarColor();
+            this.seaReactionSeq++;
+          },
+          onFinished: () => {
+            this.showLaunchSplash = false;
+            this.isSplashRevealing = false;
+            this.lastClockTickMs = Date.now();
+            this.syncStatusBarColor();
+          }
+        })
       }
     }
     .width('100%')
@@ -5764,6 +5788,13 @@ struct Index {
    * 系统返回手势：严格按照视觉层叠从顶到底依次关闭浮层，其次退出复盘或从对弈返回首页
    */
   onBackPress(): boolean {
+    if (this.showLaunchSplash) {
+      this.showLaunchSplash = false;
+      this.isSplashRevealing = false;
+      this.lastClockTickMs = Date.now();
+      this.syncStatusBarColor();
+      return true;
+    }
     if (this.showPuzzleBrowser) {
       this.showPuzzleBrowser = false;
       return true;

@@ -42,9 +42,8 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          // 依据当前生效主题（含跟随系统深浅色）设置状态栏文字颜色
-          const initialTheme = appSettingsService.getEffectiveThemeMode();
-          this.applyStatusBarContentColor(initialTheme === 'dark' ? '#F3EFE8' : '#1D221F');
+          // 启动开屏幕布在深浅双主题下均为深玉石/暗场底色，首帧采用暖白状态栏文字，开屏揭幕后由 Index 联动恢复主题配色
+          this.applyStatusBarContentColor('#F3EFE8');
 
           // 将状态栏颜色切换回调挂载至 appSettingsService 单例（避免 AppStorage 存放函数触发 140115 校验异常）
           appSettingsService.registerStatusBarUpdater((color: string) => {

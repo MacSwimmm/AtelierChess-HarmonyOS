@@ -1,0 +1,14 @@
+name = "atelier-chess-online"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+
+[durable_objects]
+bindings = [
+  { name = "MATCHMAKING_HUB", class_name = "MatchmakingHub" },
+  { name = "CHESS_ROOM", class_name = "ChessRoom" }
+]
+
+# Cloudflare Workers 免费版原生支持 SQLite Durable Objects（每天 100,000 次免费请求）
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchmakingHub", "ChessRoom"]

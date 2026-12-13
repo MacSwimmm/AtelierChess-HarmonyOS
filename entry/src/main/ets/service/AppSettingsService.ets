@@ -39,6 +39,8 @@ export const KEY_PUZZLE_STRICT_BEST = 'puzzleStrictBestMove';
 export const KEY_PUZZLE_HINT_ENABLED = 'puzzleHintEnabled';
 export const KEY_PLAYER_NICKNAME = 'playerNickname';
 export const DEFAULT_PLAYER_NICKNAME = '格弈棋手';
+export const KEY_ONLINE_SERVER_URL = 'onlineServerUrl';
+export const DEFAULT_ONLINE_SERVER_URL = '';
 
 class AppSettingsService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -99,6 +101,7 @@ class AppSettingsService {
     AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, false);
     AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, true);
     AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, DEFAULT_PLAYER_NICKNAME);
+    AppStorage.setOrCreate<string>(KEY_ONLINE_SERVER_URL, DEFAULT_ONLINE_SERVER_URL);
   }
 
   private hydrateFromStore(store: preferences.Preferences): void {
@@ -135,6 +138,9 @@ class AppSettingsService {
       const rawNickname = store.getSync(KEY_PLAYER_NICKNAME, DEFAULT_PLAYER_NICKNAME) as string;
       const nickname: string = this.sanitizeNickname(rawNickname);
 
+      const rawServerUrl = store.getSync(KEY_ONLINE_SERVER_URL, DEFAULT_ONLINE_SERVER_URL) as string;
+      const serverUrl: string = typeof rawServerUrl === 'string' ? rawServerUrl.trim() : '';
+
       AppStorage.setOrCreate<ThemePreference>(KEY_THEME_PREFERENCE, pref);
       AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, this.resolveEffectiveTheme(pref));
       AppStorage.setOrCreate<number>(KEY_DIFFICULTY_IDX, diffIdx);
@@ -146,6 +152,7 @@ class AppSettingsService {
       AppStorage.setOrCreate<boolean>(KEY_PUZZLE_STRICT_BEST, puzzleStrict);
       AppStorage.setOrCreate<boolean>(KEY_PUZZLE_HINT_ENABLED, puzzleHint);
       AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, nickname);
+      AppStorage.setOrCreate<string>(KEY_ONLINE_SERVER_URL, serverUrl);
     } catch (_err) {
       this.writeDefaultsToAppStorage();
     }
@@ -298,6 +305,16 @@ class AppSettingsService {
     const clean = this.sanitizeNickname(name);
     AppStorage.setOrCreate<string>(KEY_PLAYER_NICKNAME, clean);
     this.persistValue(KEY_PLAYER_NICKNAME, clean);
+  }
+
+  getOnlineServerUrl(): string {
+    return (AppStorage.get<string>(KEY_ONLINE_SERVER_URL) ?? '').trim();
+  }
+
+  setOnlineServerUrl(url: string): void {
+    const clean = (typeof url === 'string' ? url : '').trim();
+    AppStorage.setOrCreate<string>(KEY_ONLINE_SERVER_URL, clean);
+    this.persistValue(KEY_ONLINE_SERVER_URL, clean);
   }
 
   private sanitizeNickname(raw: string): string {

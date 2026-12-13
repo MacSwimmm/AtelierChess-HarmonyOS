@@ -10,6 +10,7 @@ import { chessStatsService } from '../service/ChessStatsService';
 import { appSettingsService } from '../service/AppSettingsService';
 import { gameSessionService } from '../service/GameSessionService';
 import { lichessPuzzleService } from '../service/LichessPuzzleService';
+import { accountService } from '../service/AccountService';
 
 const DOMAIN = 0x3200;
 
@@ -24,6 +25,7 @@ export default class EntryAbility extends UIAbility {
     lichessPuzzleService.init(this.context);
     feedbackService.init(this.context);
     chessStatsService.init(this.context);
+    accountService.init(this.context);
     hilog.info(DOMAIN, 'AtelierChess', 'Ability onCreate');
   }
 

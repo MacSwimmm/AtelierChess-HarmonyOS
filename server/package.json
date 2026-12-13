@@ -1,0 +1,17 @@
+{
+  "name": "atelier-chess-online-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Atelier Chess 免费公网联机后端（Cloudflare Workers Durable Objects + 零依赖本地 Node.js 服务）",
+  "type": "module",
+  "scripts": {
+    "start": "node src/local-server.mjs",
+    "test": "node test/server.test.mjs",
+    "deploy": "npx wrangler deploy",
+    "dev:cf": "npx wrangler dev"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "wrangler": "^4.0.0"
+  }
+}

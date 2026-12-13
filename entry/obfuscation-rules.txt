@@ -104,3 +104,18 @@ accepted
 swapColors
 reason
 ts
+
+# Keep Online WebSocket & Health API JSON fields + Account Kit fields
+-keep-property-name
+mode
+seat
+opponentName
+waitingCount
+service
+runtime
+openID
+unionID
+authorizationCode
+idToken
+state
+nonce

@@ -2,6 +2,19 @@
 
 本文档记录 **Atelier Chess · 格弈**（HarmonyOS NEXT / API 26）的所有重要变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 
+## [1.2.0] - 2026-12-13
+
+### 新增（Added）
+- **华为账号登录（Account Kit，免短信验证码）**：
+  - 新增 `AccountService.ets`，原生集成 `@kit.AccountKit`（`HuaweiIDProvider` + `LoginWithHuaweiIDRequest`，含 CSRF `state` 校验、`nonce` 防重放与 `PS256`），个人开发者免费可用、零短信费用；同步内置「游客试玩」无缝兜底与全部常见错误码中文提示。
+- **公网在线联机（6 位好友房间码 + 实时快速匹配）**：
+  - 新增 `server/` 免费公网联机后端：支持 **Cloudflare Workers + SQLite Durable Objects**（免费版 ¥0/月，WebSocket Hibernation API）与零第三方依赖的 `Node.js` 本地/自建服务双模运行，附 4 项端到端服务端集成测试（`server/test/server.test.mjs` 全通过）。
+  - 新增客户端 `OnlineProtocol.ets`、`OnlineChessService.ets` 与双主题液态玻璃大厅 `OnlineLobbyOverlay.ets`：支持一键复制/智能识别微信邀请口令中的 6 位房间码、按棋钟档位实时快速匹配、服务器地址界面内免重编配置与 `/health` 一键测速。
+  - 首页底部升级为对称 2×2 液态玻璃架构网格（`同机双人 | 残局研习` + `在线联机 | 局域网联机`），对弈舞台完整适配 `'online'` 模式（自动翻转、实时 `ms` 延迟、棋钟同步、远程提和/认输/互换黑白再战、赛后 Stockfish 分析与实名 PGN 导出）。
+  - 补齐 `obfuscation-rules.txt` 公网 WebSocket 与 Account Kit 混淆白名单，新增 `OnlineProtocol.test.ets` 4 项单测（Hypium 总单测达 **26/26 全通过**）。
+
+---
+
 ## [1.1.0] - 2026-12-13
 
 ### 新增（Added）

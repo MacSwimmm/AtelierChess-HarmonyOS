@@ -340,8 +340,9 @@ struct Index {
   @State private previewBtnPressed: boolean = false;
   // 独立设置页（覆盖在首页/对弈之上，关闭后棋局状态完整保留）
   @State private showSettingsPage: boolean = false;
-  // 冷启动电影级开屏动画（仅启动时播放一次，结束即彻底卸载）
+  // 冷启动纯白手写开屏动画（首帧延迟挂载主舞台，彻底杜绝任何主界面闪现/透视）
   @State private showLaunchSplash: boolean = true;
+  @State private isMainStageMounted: boolean = false;
   private isSplashRevealing: boolean = false;
 
   private readonly difficultyLabels: string[] = AI_DIFFICULTY_PRESETS.map((p: AiDifficultyPreset) => p.label);
@@ -3939,40 +3940,43 @@ struct Index {
 
   build() {
     Stack() {
-      // 全应用唯一一套双主题沉浸海洋舞台 + 「浮光跃金」GPU 焦散光影层（子页直接复用，彻底消除重复渲染）
-      CinematicBackdrop({
-        variant: this.getBackdropVariant(),
-        themeMode: this.themeMode,
-        reactionSeq: this.seaReactionSeq
-      })
+      // 开屏手写阶段完全不挂载主舞台与模糊玻璃节点，确保冷启动首帧 100% 纯白且绝无任何主页面透视闪现
+      if (this.isMainStageMounted) {
+        // 全应用唯一一套双主题沉浸海洋舞台 + 「浮光跃金」GPU 焦散光影层（子页直接复用，彻底消除重复渲染）
+        CinematicBackdrop({
+          variant: this.getBackdropVariant(),
+          themeMode: this.themeMode,
+          reactionSeq: this.seaReactionSeq
+        })
 
-      LuminousCausticsLayer({
-        variant: this.getBackdropVariant(),
-        themeMode: this.themeMode
-      })
+        LuminousCausticsLayer({
+          variant: this.getBackdropVariant(),
+          themeMode: this.themeMode
+        })
 
-      if (this.currentScreen === 'home') {
-        Column() {
-          this.CinematicHomeView()
+        if (this.currentScreen === 'home') {
+          Column() {
+            this.CinematicHomeView()
+          }
+          .width('100%')
+          .height('100%')
+          .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
+          .transition(
+            TransitionEffect.OPACITY.animation({ duration: 300, curve: Curve.EaseInOut })
+          )
+        } else {
+          Column() {
+            this.CinematicArenaView()
+          }
+          .width('100%')
+          .height('100%')
+          .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
+          .transition(
+            TransitionEffect.OPACITY
+              .combine(TransitionEffect.scale({ x: 0.985, y: 0.985 }))
+              .animation({ duration: 340, curve: Curve.EaseOut })
+          )
         }
-        .width('100%')
-        .height('100%')
-        .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
-        .transition(
-          TransitionEffect.OPACITY.animation({ duration: 300, curve: Curve.EaseInOut })
-        )
-      } else {
-        Column() {
-          this.CinematicArenaView()
-        }
-        .width('100%')
-        .height('100%')
-        .visibility(this.isOverlayPageOpen() ? Visibility.None : Visibility.Visible)
-        .transition(
-          TransitionEffect.OPACITY
-            .combine(TransitionEffect.scale({ x: 0.985, y: 0.985 }))
-            .animation({ duration: 340, curve: Curve.EaseOut })
-        )
       }
 
       if (this.pendingPromotionMoves.length > 0) {
@@ -4117,12 +4121,17 @@ struct Index {
         LaunchSplashOverlay({
           themeMode: this.themeMode,
           bottomSafeVp: this.getBottomSafeVp(),
+          onPrepareStage: () => {
+            this.isMainStageMounted = true;
+          },
           onRevealStart: () => {
+            this.isMainStageMounted = true;
             this.isSplashRevealing = true;
             this.syncStatusBarColor();
             this.seaReactionSeq++;
           },
           onFinished: () => {
+            this.isMainStageMounted = true;
             this.showLaunchSplash = false;
             this.isSplashRevealing = false;
             this.lastClockTickMs = Date.now();
@@ -4133,7 +4142,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.t().canvasBg)
+    .backgroundColor(this.isMainStageMounted ? this.t().canvasBg : '#FFFFFF')
     .onAreaChange((_oldVal: Area, newVal: Area) => {
       const w = Number(newVal.width);
       const h = Number(newVal.height);
@@ -7487,6 +7496,7 @@ struct Index {
    */
   onBackPress(): boolean {
     if (this.showLaunchSplash) {
+      this.isMainStageMounted = true;
       this.showLaunchSplash = false;
       this.isSplashRevealing = false;
       this.lastClockTickMs = Date.now();

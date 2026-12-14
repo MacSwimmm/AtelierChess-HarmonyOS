@@ -44,6 +44,8 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
+          // 将主窗口底色同步设为纯白，与系统纯白启动窗及手写开屏无缝衔接，杜绝任何底色或首帧透视
+          mainWindow.setWindowBackgroundColor('#FFFFFF');
           // 启动开屏幕布采用 Apple 风格纯白极简画布，首帧采用深墨状态栏文字，开屏揭幕后由 Index 联动恢复主题配色
           this.applyStatusBarContentColor('#1D1D1F');
 

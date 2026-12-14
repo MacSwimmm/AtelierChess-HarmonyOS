@@ -26,6 +26,7 @@ import { ThemeMode } from '../model/AtelierTheme';
 export struct LaunchSplashOverlay {
   @Prop themeMode: ThemeMode = 'light';
   @Prop bottomSafeVp: number = 18;
+  onPrepareStage: () => void = () => {};
   onRevealStart: () => void = () => {};
   onFinished: () => void = () => {};
 
@@ -50,6 +51,7 @@ export struct LaunchSplashOverlay {
 
   private canSkip: boolean = false;
   private isExiting: boolean = false;
+  private stagePrepared: boolean = false;
 
   // 节奏编排常数（毫秒）：系统冷启动白窗直接衔接开屏，短留白 60ms 即刻落笔手写
   private static readonly WHITE_BREATH_MS: number = 60;
@@ -150,6 +152,8 @@ export struct LaunchSplashOverlay {
         }
         this.writeProgress = 1.0;
         this.drawHandwritingFrame();
+        // 书写完毕后先在 100% 不透明纯白幕布背后静默挂载主舞台，利用 460ms 定格时间完成首帧预渲染
+        this.ensureStagePrepared();
         this.schedule(() => {
           this.triggerSmoothExit();
         }, LaunchSplashOverlay.HOLD_AFTER_WRITE_MS);
@@ -175,6 +179,7 @@ export struct LaunchSplashOverlay {
       this.drawHandwritingFrame();
       if (p >= 1.0) {
         this.stopWriteDriver();
+        this.ensureStagePrepared();
         this.schedule(() => {
           this.triggerSmoothExit();
         }, LaunchSplashOverlay.HOLD_AFTER_WRITE_MS);
@@ -182,15 +187,15 @@ export struct LaunchSplashOverlay {
     }, 16);
   }
 
-  public triggerSmoothExit(): void {
-    if (this.isExiting) {
-      return;
+  private ensureStagePrepared(): void {
+    if (!this.stagePrepared) {
+      this.stagePrepared = true;
+      this.onPrepareStage();
     }
-    this.isExiting = true;
-    this.stopWriteDriver();
-    this.clearTimers();
-    this.onRevealStart();
+  }
 
+  private startExitFade(): void {
+    this.onRevealStart();
     const uiCtx = this.getUIContext();
     uiCtx.animateTo({ duration: LaunchSplashOverlay.EXIT_FADE_MS, curve: Curve.EaseInOut }, () => {
       this.curtainOpacity = 0.0;
@@ -200,6 +205,26 @@ export struct LaunchSplashOverlay {
     this.schedule(() => {
       this.onFinished();
     }, LaunchSplashOverlay.EXIT_FADE_MS + 20);
+  }
+
+  public triggerSmoothExit(): void {
+    if (this.isExiting) {
+      return;
+    }
+    this.isExiting = true;
+    this.stopWriteDriver();
+    this.clearTimers();
+
+    if (!this.stagePrepared) {
+      // 用户提前轻触跳过：先在实心白幕下挂载主舞台，等待 48ms 完成首帧布局后再平滑溶散
+      this.ensureStagePrepared();
+      this.schedule(() => {
+        this.startExitFade();
+      }, 48);
+      return;
+    }
+
+    this.startExitFade();
   }
 
   /**
@@ -383,6 +408,8 @@ export struct LaunchSplashOverlay {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor('#FFFFFF')
+    .zIndex(999)
     .opacity(this.curtainOpacity)
     .onClick(() => {
       if (this.canSkip) {

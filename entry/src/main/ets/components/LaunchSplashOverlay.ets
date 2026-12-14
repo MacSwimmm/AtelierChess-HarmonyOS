@@ -12,8 +12,10 @@ import {
   computeCalligraphicWidth,
   computeStrokeLocalProgress,
   HANDWRITING_BASE_STROKE_UNITS,
-  HANDWRITING_DESIGN_HEIGHT,
-  HANDWRITING_DESIGN_WIDTH,
+  HANDWRITING_CONTENT_CENTER_X,
+  HANDWRITING_CONTENT_CENTER_Y,
+  HANDWRITING_CONTENT_HEIGHT,
+  HANDWRITING_CONTENT_WIDTH,
   SampledHandwritingStroke,
   sampleHandwritingStrokes,
   smoothstep
@@ -49,11 +51,14 @@ export struct LaunchSplashOverlay {
   private canSkip: boolean = false;
   private isExiting: boolean = false;
 
-  // 节奏编排常数（毫秒）
-  private static readonly WHITE_BREATH_MS: number = 220;
+  // 节奏编排常数（毫秒）：系统冷启动白窗直接衔接开屏，短留白 60ms 即刻落笔手写
+  private static readonly WHITE_BREATH_MS: number = 60;
   private static readonly WRITE_DURATION_MS: number = 2450;
   private static readonly HOLD_AFTER_WRITE_MS: number = 460;
   private static readonly EXIT_FADE_MS: number = 460;
+  private static readonly HORIZONTAL_FILL_RATIO: number = 0.82;
+  private static readonly VERTICAL_STRETCH_RATIO: number = 1.24;
+  private static readonly MAX_VERTICAL_FILL_RATIO: number = 0.44;
   private static readonly INK_COLOR: string = '#1D1D1F';
 
   aboutToAppear(): void {
@@ -218,14 +223,23 @@ export struct LaunchSplashOverlay {
       return;
     }
 
-    const scale = Math.min(
-      (w * 0.80) / HANDWRITING_DESIGN_WIDTH,
-      (h * 0.34) / HANDWRITING_DESIGN_HEIGHT
-    );
-    const offsetX = (w - HANDWRITING_DESIGN_WIDTH * scale) * 0.5;
+    // 按紧致墨迹边界放大部分字号，并施加 1.24 倍修长纵向拉伸（同时在横屏/大屏下限制最大高度占比）
+    const rawScaleX = (w * LaunchSplashOverlay.HORIZONTAL_FILL_RATIO) / HANDWRITING_CONTENT_WIDTH;
+    const rawScaleY = rawScaleX * LaunchSplashOverlay.VERTICAL_STRETCH_RATIO;
+    const maxScaleY = (h * LaunchSplashOverlay.MAX_VERTICAL_FILL_RATIO) / HANDWRITING_CONTENT_HEIGHT;
+    let scaleX = rawScaleX;
+    let scaleY = rawScaleY;
+    if (rawScaleY > maxScaleY) {
+      scaleY = maxScaleY;
+      scaleX = scaleY / LaunchSplashOverlay.VERTICAL_STRETCH_RATIO;
+    }
+
+    const screenCenterX = w * 0.5;
     // 光学居中略偏上（0.475），符合 Apple 欢迎页黄金视觉落点
-    const offsetY = h * 0.475 - (HANDWRITING_DESIGN_HEIGHT * scale) * 0.5;
-    const baseLineWidth = HANDWRITING_BASE_STROKE_UNITS * scale;
+    const screenCenterY = h * 0.475;
+    const offsetX = screenCenterX - HANDWRITING_CONTENT_CENTER_X * scaleX;
+    const offsetY = screenCenterY - HANDWRITING_CONTENT_CENTER_Y * scaleY;
+    const baseLineWidth = HANDWRITING_BASE_STROKE_UNITS * scaleX;
 
     ctx.save();
     ctx.strokeStyle = LaunchSplashOverlay.INK_COLOR;
@@ -248,13 +262,13 @@ export struct LaunchSplashOverlay {
         if (dotRadius > 0.2 && stroke.points.length > 0) {
           const p0 = stroke.points[0];
           ctx.beginPath();
-          ctx.arc(offsetX + p0.x * scale, offsetY + p0.y * scale, dotRadius, 0, Math.PI * 2);
+          ctx.arc(offsetX + p0.x * scaleX, offsetY + p0.y * scaleY, dotRadius, 0, Math.PI * 2);
           ctx.fill();
         }
         continue;
       }
 
-      this.drawVariableWidthStroke(ctx, stroke, localP, scale, offsetX, offsetY, baseLineWidth);
+      this.drawVariableWidthStroke(ctx, stroke, localP, scaleX, scaleY, offsetX, offsetY, baseLineWidth);
     }
 
     ctx.restore();
@@ -264,7 +278,8 @@ export struct LaunchSplashOverlay {
     ctx: CanvasRenderingContext2D,
     stroke: SampledHandwritingStroke,
     localProgress: number,
-    scale: number,
+    scaleX: number,
+    scaleY: number,
     offsetX: number,
     offsetY: number,
     baseLineWidth: number
@@ -279,8 +294,8 @@ export struct LaunchSplashOverlay {
 
     let batchActive = false;
     let batchQuantizedWidth = -1;
-    let prevX = offsetX + pts[0].x * scale;
-    let prevY = offsetY + pts[0].y * scale;
+    let prevX = offsetX + pts[0].x * scaleX;
+    let prevY = offsetY + pts[0].y * scaleY;
 
     for (let i = 1; i < pts.length; i++) {
       const prevPt = pts[i - 1];
@@ -289,15 +304,15 @@ export struct LaunchSplashOverlay {
         break;
       }
 
-      let targetX = offsetX + currPt.x * scale;
-      let targetY = offsetY + currPt.y * scale;
+      let targetX = offsetX + currPt.x * scaleX;
+      let targetY = offsetY + currPt.y * scaleY;
       let reachedTip = false;
 
       if (currPt.arcLen > maxArc) {
         const segLen = Math.max(1e-6, currPt.arcLen - prevPt.arcLen);
         const frac = Math.max(0.0, Math.min(1.0, (maxArc - prevPt.arcLen) / segLen));
-        targetX = offsetX + (prevPt.x + (currPt.x - prevPt.x) * frac) * scale;
-        targetY = offsetY + (prevPt.y + (currPt.y - prevPt.y) * frac) * scale;
+        targetX = offsetX + (prevPt.x + (currPt.x - prevPt.x) * frac) * scaleX;
+        targetY = offsetY + (prevPt.y + (currPt.y - prevPt.y) * frac) * scaleY;
         reachedTip = true;
       }
 

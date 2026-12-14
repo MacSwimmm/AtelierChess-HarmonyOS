@@ -44,7 +44,11 @@ export interface SampledHandwritingStroke {
 
 export const HANDWRITING_DESIGN_WIDTH: number = 640;
 export const HANDWRITING_DESIGN_HEIGHT: number = 336;
-export const HANDWRITING_BASE_STROKE_UNITS: number = 9.0;
+export const HANDWRITING_CONTENT_WIDTH: number = 452;
+export const HANDWRITING_CONTENT_HEIGHT: number = 266;
+export const HANDWRITING_CONTENT_CENTER_X: number = 318;
+export const HANDWRITING_CONTENT_CENTER_Y: number = 151;
+export const HANDWRITING_BASE_STROKE_UNITS: number = 8.4;
 
 /**
  * 「Atelier Chess」苹果风手写连笔贝塞尔路径定义（共 6 笔，严格复现真人运笔顺序）

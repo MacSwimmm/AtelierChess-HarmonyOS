@@ -44,8 +44,8 @@ export default class EntryAbility extends UIAbility {
         this.mainWindowRef = mainWindow;
         try {
           mainWindow.setWindowLayoutFullScreen(true);
-          // 启动开屏幕布在深浅双主题下均为深玉石/暗场底色，首帧采用暖白状态栏文字，开屏揭幕后由 Index 联动恢复主题配色
-          this.applyStatusBarContentColor('#F3EFE8');
+          // 启动开屏幕布采用 Apple 风格纯白极简画布，首帧采用深墨状态栏文字，开屏揭幕后由 Index 联动恢复主题配色
+          this.applyStatusBarContentColor('#1D1D1F');
 
           // 将状态栏颜色切换回调挂载至 appSettingsService 单例（避免 AppStorage 存放函数触发 140115 校验异常）
           appSettingsService.registerStatusBarUpdater((color: string) => {

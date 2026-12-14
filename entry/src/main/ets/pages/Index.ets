@@ -1257,8 +1257,9 @@ struct Index {
   }
 
   private syncStatusBarColor(): void {
-    // 开屏深玉石/暗场幕布统一采用暖白状态栏文字；揭幕后恢复主题配色（素影浅色深松柏 / 影金暗色暖白）
-    const useLightBarText = (this.showLaunchSplash && !this.isSplashRevealing) || this.themeMode === 'dark';
+    // 纯白 Apple 风格手写开屏采用深墨状态栏文字；揭幕后恢复主题配色（素影浅色深松柏 / 影金暗色暖白）
+    const isWhiteSplashActive = this.showLaunchSplash && !this.isSplashRevealing;
+    const useLightBarText = !isWhiteSplashActive && this.themeMode === 'dark';
     const contentColor = useLightBarText ? '#F3EFE8' : '#1D221F';
     try {
       const hostCtx = this.getUIContext().getHostContext();
@@ -4745,16 +4746,6 @@ struct Index {
           })
         }
         .width('100%')
-
-        Text('FIDE RULES  ·  NATIVE C++  ·  ONLINE & LAN')
-          .fontSize(10.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.t().isDark ? this.t().inkSubtle : this.t().inkMuted)
-          .letterSpacing(1.6)
-          .maxLines(1)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .margin({ top: 6 })
       }
       .width('100%')
       .padding({ left: 22, right: 22, bottom: this.getBottomSafeVp() + 20 })

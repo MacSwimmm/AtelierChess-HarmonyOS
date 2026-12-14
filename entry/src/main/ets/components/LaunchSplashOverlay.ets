@@ -53,11 +53,11 @@ export struct LaunchSplashOverlay {
   private isExiting: boolean = false;
   private stagePrepared: boolean = false;
 
-  // 节奏编排常数（毫秒）：系统冷启动白窗直接衔接开屏，短留白 60ms 即刻落笔手写
-  private static readonly WHITE_BREATH_MS: number = 60;
-  private static readonly WRITE_DURATION_MS: number = 2450;
-  private static readonly HOLD_AFTER_WRITE_MS: number = 460;
-  private static readonly EXIT_FADE_MS: number = 460;
+  // 节奏编排常数（毫秒）：纯白冷启动衔接 → 舒缓从容手写 4.2s → 写完优雅定格 1.0s → 柔和溶散进入主页
+  private static readonly WHITE_BREATH_MS: number = 120;
+  private static readonly WRITE_DURATION_MS: number = 4200;
+  private static readonly HOLD_AFTER_WRITE_MS: number = 1000;
+  private static readonly EXIT_FADE_MS: number = 600;
   private static readonly HORIZONTAL_FILL_RATIO: number = 0.82;
   private static readonly VERTICAL_STRETCH_RATIO: number = 1.24;
   private static readonly MAX_VERTICAL_FILL_RATIO: number = 0.44;

@@ -8,7 +8,7 @@
 - [x] **开源与隐私合规**：仓库根目录已补齐 `LICENSE`（GNU GPL v3.0，符合内嵌 Stockfish 11 GPLv3 源码许可要求）与 `PRIVACY.md`（含本地存储、Lichess、局域网与公网联机及 Account Kit 说明）
 - [x] **签名密钥安全**：`.gitignore` 已屏蔽 `.sign/`、`*.p12`、`*.cer`、`*.p7b`、`*.csr`、`*.jks`、`*.keystore`
 - [x] **代码静态检查**：`devecocli check lint` **0 Error**
-- [x] **自动化测试**：`hvigorw test --no-daemon`（含 FIDE 全规则、60 道题库战术完备性、PGN、Lichess、分析引擎、LAN 与公网协议）与 `node server/test/server.test.mjs`（**6 / 6** 服务端端到端集成测试）全部通过
+- [x] **自动化测试**：`hvigorw test --no-daemon`（**31 / 31**，含 FIDE 全规则、60 道题库战术完备性、PGN、Lichess、分析引擎、手写路径、LAN 与公网重连协议）与 `node server/test/server.test.mjs`（**9 / 9** 服务端端到端集成测试，含断线重连补步与安全限流防护）全部通过
 - [x] **Release 混淆配置**：`entry/build-profile.json5` 已在 `release` 模式启用 ArkGuard 混淆，`entry/obfuscation-rules.txt` 已保护 NAPI、Lichess、本地存档、LAN NDJSON、公网 WebSocket 及 Account Kit 全部 JSON 属性名
 - [x] **Debug & Release 构建**：`devecocli build --build-mode debug` 与 `devecocli build --build-mode release` 均已验证编译打包成功
 

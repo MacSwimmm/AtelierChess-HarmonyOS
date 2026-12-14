@@ -20,6 +20,9 @@ export type OnlineMessageType =
   | 'timeout'
   | 'rematch_offer'
   | 'rematch_reply'
+  | 'peer_offline'
+  | 'peer_reconnected'
+  | 'resync'
   | 'ping'
   | 'pong'
   | 'cancel_match'
@@ -39,6 +42,7 @@ export interface OnlineMessage {
   timeControlIdx?: number;
   waitingCount?: number;
   uci?: string;
+  uciHistory?: string[];
   ply?: number;
   fen?: string;
   whiteTimeMs?: number;
@@ -47,6 +51,7 @@ export interface OnlineMessage {
   loserColor?: PieceColor;
   accepted?: boolean;
   swapColors?: boolean;
+  graceSec?: number;
   reason?: string;
   ts?: number;
 }
@@ -69,6 +74,9 @@ const VALID_ONLINE_TYPES: string[] = [
   'timeout',
   'rematch_offer',
   'rematch_reply',
+  'peer_offline',
+  'peer_reconnected',
+  'resync',
   'ping',
   'pong',
   'cancel_match',
@@ -196,7 +204,7 @@ export function buildFriendInviteText(roomCode: string, hostName: string, timeCo
  */
 export function buildRoomWsUrl(
   wsBase: string,
-  action: 'create' | 'join' | 'match_join',
+  action: 'create' | 'join' | 'match_join' | 'reconnect',
   userId: string,
   nickname: string,
   roomCode: string,

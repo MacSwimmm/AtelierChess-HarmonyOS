@@ -111,6 +111,7 @@ mode
 seat
 opponentName
 waitingCount
+graceSec
 service
 runtime
 openID

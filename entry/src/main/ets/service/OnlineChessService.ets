@@ -23,8 +23,9 @@ const HEARTBEAT_INTERVAL_MS: number = 5000;
 const HEARTBEAT_TIMEOUT_MS: number = 20000;
 const CONNECT_TIMEOUT_MS: number = 10000;
 const MATCH_JOIN_TIMEOUT_MS: number = 12000;
+const RECONNECT_DELAYS_MS: number[] = [800, 2000, 3500, 5000];
 
-export type OnlinePhase = 'idle' | 'connecting' | 'waiting_friend' | 'matching' | 'playing';
+export type OnlinePhase = 'idle' | 'connecting' | 'waiting_friend' | 'matching' | 'playing' | 'reconnecting';
 export type OnlineRole = 'none' | 'host' | 'guest';
 
 export interface OnlineHealthCheckResult {
@@ -65,6 +66,10 @@ export interface OnlineServiceCallbacks {
     blackTimeMs: number
   ) => void;
   onLatencyUpdated?: (rttMs: number) => void;
+  onReconnecting?: (attempt: number, maxAttempts: number) => void;
+  onResynced?: (uciHistory: string[], whiteTimeMs: number, blackTimeMs: number, hostColor: PieceColor) => void;
+  onPeerOffline?: (reason: string, graceSec: number) => void;
+  onPeerReconnected?: () => void;
   onDisconnected?: (reason: string) => void;
   onError?: (message: string) => void;
 }
@@ -150,6 +155,8 @@ class OnlineChessService {
   private heartbeatTimer: number = -1;
   private connectTimeoutTimer: number = -1;
   private matchJoinTimeoutTimer: number = -1;
+  private reconnectTimer: number = -1;
+  private reconnectAttempt: number = 0;
   private lastRecvMs: number = 0;
 
   setCallbacks(callbacks: OnlineServiceCallbacks): void {
@@ -351,7 +358,12 @@ class OnlineChessService {
       if (err) {
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws open err: %{public}s', JSON.stringify(err));
         const code = typeof err?.code === 'number' ? err.code : undefined;
-        this.failBeforePlaying(formatNetworkError(code, '连接联机服务器失败'));
+        const errText = formatNetworkError(code, '连接联机服务器失败');
+        if (this.phase === 'reconnecting') {
+          this.scheduleReconnect(errText);
+        } else {
+          this.failBeforePlaying(errText);
+        }
         return;
       }
       this.wsOpened = true;
@@ -386,7 +398,11 @@ class OnlineChessService {
       const closeCode = closeInfo ? closeInfo.code : undefined;
       const closeReason = closeInfo ? closeInfo.reason : undefined;
       const reason = formatCloseReason(closeCode, closeReason, this.roomId);
-      if (this.phase === 'playing') {
+      const isFatalClose = closeCode === 4004 || closeCode === 4009 || closeCode === 4011 ||
+        closeCode === 1008 || closeCode === 1009;
+      if ((this.phase === 'playing' || this.phase === 'reconnecting') && !isFatalClose) {
+        this.scheduleReconnect(reason);
+      } else if (this.phase === 'playing' || this.phase === 'reconnecting') {
         this.handleUnexpectedDisconnect(reason);
       } else {
         this.failBeforePlaying(reason);
@@ -399,8 +415,8 @@ class OnlineChessService {
       }
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws error: %{public}s', JSON.stringify(err));
       const code = typeof err?.code === 'number' ? err.code : undefined;
-      if (this.phase === 'playing') {
-        this.handleUnexpectedDisconnect(formatNetworkError(code, '网络波动导致联机中断'));
+      if (this.phase === 'playing' || this.phase === 'reconnecting') {
+        this.scheduleReconnect(formatNetworkError(code, '网络波动导致联机中断'));
       } else {
         this.failBeforePlaying(formatNetworkError(code, '无法连接联机服务器'));
       }
@@ -413,7 +429,12 @@ class OnlineChessService {
       if (gen === this.sessionGen) {
         const biz = err as BusinessError;
         const code = typeof biz?.code === 'number' ? biz.code : undefined;
-        this.failBeforePlaying(formatNetworkError(code, '连接联机服务器失败'));
+        const errText = formatNetworkError(code, '连接联机服务器失败');
+        if (this.phase === 'reconnecting') {
+          this.scheduleReconnect(errText);
+        } else {
+          this.failBeforePlaying(errText);
+        }
       }
       return false;
     }
@@ -436,7 +457,47 @@ class OnlineChessService {
 
     if (msg.t === 'error') {
       const reason = msg.reason && msg.reason.length > 0 ? msg.reason : '联机请求失败';
-      this.failBeforePlaying(reason);
+      if (this.phase === 'playing' || this.phase === 'reconnecting') {
+        this.handleUnexpectedDisconnect(reason);
+      } else {
+        this.failBeforePlaying(reason);
+      }
+      return;
+    }
+
+    if (msg.t === 'peer_offline') {
+      const reason = msg.reason && msg.reason.length > 0 ? msg.reason : '对手网络波动，正在等待重连…';
+      const graceSec = typeof msg.graceSec === 'number' && msg.graceSec > 0 ? Math.floor(msg.graceSec) : 25;
+      if (this.callbacks.onPeerOffline) {
+        this.callbacks.onPeerOffline(reason, graceSec);
+      }
+      return;
+    }
+
+    if (msg.t === 'peer_reconnected') {
+      if (this.callbacks.onPeerReconnected) {
+        this.callbacks.onPeerReconnected();
+      }
+      return;
+    }
+
+    if (msg.t === 'resync') {
+      this.stopReconnectTimer();
+      this.stopConnectTimeout();
+      this.reconnectAttempt = 0;
+      this.phase = 'playing';
+      const hc: PieceColor = msg.hostColor === 'b' ? 'b' : 'w';
+      this.hostColor = hc;
+      this.localColor = this.role === 'host' ? hc : (hc === 'w' ? 'b' : 'w');
+      const history: string[] = Array.isArray(msg.uciHistory)
+        ? msg.uciHistory.filter((item: string) => typeof item === 'string' && item.length >= 4)
+        : [];
+      const initMs = TIME_CONTROL_PRESETS[this.timeControlIdx].initialSeconds * 1000;
+      const whiteMs = typeof msg.whiteTimeMs === 'number' ? msg.whiteTimeMs : initMs;
+      const blackMs = typeof msg.blackTimeMs === 'number' ? msg.blackTimeMs : initMs;
+      if (this.callbacks.onResynced) {
+        this.callbacks.onResynced(history, whiteMs, blackMs, hc);
+      }
       return;
     }
 
@@ -504,6 +565,8 @@ class OnlineChessService {
       }
       this.stopConnectTimeout();
       this.stopMatchJoinTimeout();
+      this.stopReconnectTimer();
+      this.reconnectAttempt = 0;
       this.phase = 'playing';
       const hc: PieceColor = msg.hostColor === 'b' ? 'b' : 'w';
       this.hostColor = hc;
@@ -623,7 +686,11 @@ class OnlineChessService {
       if (gen !== this.sessionGen || this.wsOpened) {
         return;
       }
-      this.failBeforePlaying('连接联机服务器超时，请检查服务器地址与网络状态');
+      if (this.phase === 'reconnecting') {
+        this.scheduleReconnect('重连超时，正在重试…');
+      } else {
+        this.failBeforePlaying('连接联机服务器超时，请检查服务器地址与网络状态');
+      }
     }, CONNECT_TIMEOUT_MS);
   }
 
@@ -661,7 +728,11 @@ class OnlineChessService {
         return;
       }
       if (Date.now() - this.lastRecvMs > HEARTBEAT_TIMEOUT_MS) {
-        this.handleUnexpectedDisconnect('网络心跳超时，与服务器连接中断');
+        if (this.phase === 'playing') {
+          this.scheduleReconnect('网络心跳超时，正在尝试重连…');
+        } else {
+          this.handleUnexpectedDisconnect('网络心跳超时，与服务器连接中断');
+        }
         return;
       }
       this.sendMessage({ t: 'ping', ts: Date.now() }, gen);
@@ -675,7 +746,72 @@ class OnlineChessService {
     }
   }
 
+  private stopReconnectTimer(): void {
+    if (this.reconnectTimer !== -1) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = -1;
+    }
+  }
+
+  /**
+   * 回到前台时主动发送一次探活心跳，快速检测系统挂起期间产生的半开断链
+   */
+  sendPingNow(): void {
+    if (this.phase === 'playing' && this.ws && this.wsOpened) {
+      this.sendMessage({ t: 'ping', ts: Date.now() }, this.sessionGen);
+    }
+  }
+
+  /**
+   * 对局中发生非主动断链时，在 25 秒服务端宽限期内自动指数退避重连并拉取最新着法快照
+   */
+  private scheduleReconnect(lastReason: string): void {
+    if (
+      !this.serverWsBase ||
+      this.roomId.length !== 6 ||
+      (this.role !== 'host' && this.role !== 'guest') ||
+      this.reconnectAttempt >= RECONNECT_DELAYS_MS.length
+    ) {
+      this.handleUnexpectedDisconnect(lastReason || '网络中断且重连失败，对局已结束');
+      return;
+    }
+
+    const attempt = this.reconnectAttempt + 1;
+    const delayMs = RECONNECT_DELAYS_MS[this.reconnectAttempt];
+    this.reconnectAttempt = attempt;
+    const nextGen = ++this.sessionGen;
+    this.cleanupSocketOnly();
+    this.phase = 'reconnecting';
+
+    if (this.callbacks.onReconnecting) {
+      this.callbacks.onReconnecting(attempt, RECONNECT_DELAYS_MS.length);
+    }
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'Scheduling reconnect attempt %{public}d/%{public}d in %{public}dms',
+      attempt, RECONNECT_DELAYS_MS.length, delayMs);
+
+    this.stopReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = -1;
+      if (nextGen !== this.sessionGen || this.phase !== 'reconnecting') {
+        return;
+      }
+      const seat: 'host' | 'guest' = this.role === 'guest' ? 'guest' : 'host';
+      const url = buildRoomWsUrl(
+        this.serverWsBase,
+        'reconnect',
+        this.localUserId,
+        this.localNickname,
+        this.roomId,
+        this.hostColor,
+        this.timeControlIdx,
+        seat
+      );
+      this.openWebSocket(url, nextGen, false, false).catch(() => {});
+    }, delayMs);
+  }
+
   private failBeforePlaying(reason: string): void {
+    this.reconnectAttempt = 0;
     this.sessionGen++;
     this.cleanupSocketOnly();
     this.phase = 'idle';
@@ -685,6 +821,7 @@ class OnlineChessService {
 
   private handleUnexpectedDisconnect(reason: string): void {
     const wasActive = this.phase !== 'idle';
+    this.reconnectAttempt = 0;
     this.sessionGen++;
     this.cleanupSocketOnly();
     this.phase = 'idle';
@@ -769,7 +906,7 @@ class OnlineChessService {
     this.ws.send(JSON.stringify(msg)).catch((err: BusinessError) => {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws send failed: %{public}s', JSON.stringify(err));
       if (gen === this.sessionGen && this.phase === 'playing') {
-        this.handleUnexpectedDisconnect('网络发送失败，与联机服务器连接中断');
+        this.scheduleReconnect('网络发送失败，正在尝试重连…');
       }
     });
   }
@@ -778,6 +915,7 @@ class OnlineChessService {
     this.stopHeartbeat();
     this.stopConnectTimeout();
     this.stopMatchJoinTimeout();
+    this.stopReconnectTimer();
     this.wsOpened = false;
     const sock = this.ws;
     this.ws = undefined;
@@ -796,6 +934,7 @@ class OnlineChessService {
     const prevPhase = this.phase;
     const sock = this.ws;
     const opened = this.wsOpened;
+    this.reconnectAttempt = 0;
     this.sessionGen++;
     if (sock && opened) {
       if (prevPhase === 'matching') {

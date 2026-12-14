@@ -374,10 +374,15 @@ struct Index {
   }
 
   onBackgroundStateChanged(): void {
-    if (!this.isAppInBackground && !this.isRemoteMode()) {
-      // 非联机模式下回到前台重置棋钟基准时间戳，避免把后台停留时间误扣入棋钟；
-      // 联机模式时钟以真实流逝时间为准，防止后台停表与对手产生时间漂移
-      this.lastClockTickMs = Date.now();
+    if (!this.isAppInBackground) {
+      if (!this.isRemoteMode()) {
+        // 非联机模式下回到前台重置棋钟基准时间戳，避免把后台停留时间误扣入棋钟；
+        // 联机模式时钟以真实流逝时间为准，防止后台停表与对手产生时间漂移
+        this.lastClockTickMs = Date.now();
+      } else if (this.gameMode === 'online' && this.currentScreen === 'game' && !this.isMatchEnded()) {
+        // 切回前台立即探活，快速发现系统挂起期间的断链并触发自动重连
+        onlineChessService.sendPingNow();
+      }
     }
   }
 
@@ -1546,6 +1551,24 @@ struct Index {
           this.lanRttMs = rttMs;
         }
       },
+      onReconnecting: (attempt: number, maxAttempts: number) => {
+        if (this.currentScreen === 'game' && this.gameMode === 'online') {
+          this.showStripNotice(`网络波动，正在自动重连（${attempt}/${maxAttempts}）…`, 5500, false);
+        }
+      },
+      onResynced: (uciHistory: string[], whiteTimeMs: number, blackTimeMs: number, _hostColor: PieceColor) => {
+        this.applyOnlineResync(uciHistory, whiteTimeMs, blackTimeMs);
+      },
+      onPeerOffline: (reason: string, graceSec: number) => {
+        if (this.currentScreen === 'game' && this.gameMode === 'online' && !this.isMatchEnded()) {
+          this.showStripNotice(reason, Math.max(4000, graceSec * 1000), false);
+        }
+      },
+      onPeerReconnected: () => {
+        if (this.currentScreen === 'game' && this.gameMode === 'online' && !this.isMatchEnded()) {
+          this.showStripNotice(`${this.lanOpponentName} 已恢复连接，对局继续`, 3000, true);
+        }
+      },
       onDisconnected: (reason: string) => {
         this.onlineIsConnecting = false;
         this.onlineConnectingHint = '';
@@ -2172,6 +2195,48 @@ struct Index {
     this.syncFromEngine();
   }
 
+  private applyOnlineResync(uciHistory: string[], whiteTimeMs: number, blackTimeMs: number): void {
+    if (this.gameMode !== 'online' || this.currentScreen !== 'game') {
+      return;
+    }
+    let caughtUp = 0;
+    if (uciHistory.length > this.moveHistory.length) {
+      if (this.replayPly >= 0) {
+        this.replayPly = -1;
+      }
+      this.selectedSquare = undefined;
+      this.legalTargets = [];
+      this.pendingPromotionMoves = [];
+      for (let i = this.moveHistory.length; i < uciHistory.length; i++) {
+        const legal = this.engine.findLegalMoveByUci(uciHistory[i]);
+        if (!legal) {
+          break;
+        }
+        this.engine.makeMove(legal);
+        caughtUp++;
+      }
+      if (this.engine.isGameOver()) {
+        this.clearInteractiveMatchOverlays();
+      }
+    }
+    if (this.isClockEnabled() && (whiteTimeMs > 0 || blackTimeMs > 0)) {
+      this.whiteTimeMs = Math.max(0, whiteTimeMs);
+      this.blackTimeMs = Math.max(0, blackTimeMs);
+      this.lastClockTickMs = Date.now();
+    }
+    this.lanDisconnected = false;
+    this.lanDisconnectReason = '';
+    this.remoteOpponentZeroMs = 0;
+    if (caughtUp > 0) {
+      this.moveAnimSeq++;
+      this.syncFromEngine();
+      this.showStripNotice(`✓ 网络已恢复，已自动同步 ${caughtUp} 步着法`, 3200, true);
+    } else {
+      this.boardVersion++;
+      this.showStripNotice('✓ 网络已恢复，对局继续', 2800, true);
+    }
+  }
+
   private handleLanRequestRematch(): void {
     if (!this.isRemoteMode()) {
       return;
@@ -2391,6 +2456,10 @@ struct Index {
   }
 
   private executePlayerMove(move: ChessMove): void {
+    if (this.gameMode === 'online' && onlineChessService.getPhase() === 'reconnecting') {
+      this.showStripNotice('网络波动，正在重连服务器，请稍候落子…', 2200, false);
+      return;
+    }
     const movedColor = move.piece.color;
     // 残局模式下在落子前记录原局面与参考最优解 SAN，供「仅最优解」等效核验与「自由破局」温和提示
     let expectedBestSan = '';

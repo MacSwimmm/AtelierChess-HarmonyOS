@@ -75,11 +75,25 @@ export default function onlineProtocolTest() {
       expect(matchUrl.indexOf('ws://127.0.0.1:8787/ws/match?') === 0).assertTrue();
       expect(matchUrl.indexOf('timeControlIdx=2') > 0).assertTrue();
 
+      const recUrl = buildRoomWsUrl('wss://chess.example.com', 'reconnect', 'hw_ABC123', '小明', 'K7M9P2', 'w', 1, 'guest');
+      expect(recUrl.indexOf('action=reconnect') > 0).assertTrue();
+      expect(recUrl.indexOf('seat=guest') > 0).assertTrue();
+
       const valid = parseOnlineMessage('{"t":"matched","roomId":"K7M9P2","seat":"host","hostColor":"b","timeControlIdx":1}');
       expect(valid !== undefined).assertTrue();
       expect(valid!.t).assertEqual('matched');
       expect(valid!.roomId).assertEqual('K7M9P2');
       expect(valid!.hostColor).assertEqual('b');
+
+      const resyncMsg = parseOnlineMessage('{"t":"resync","roomId":"K7M9P2","hostColor":"w","uciHistory":["e2e4","e7e5"],"whiteTimeMs":178000,"blackTimeMs":179000}');
+      expect(resyncMsg !== undefined).assertTrue();
+      expect(resyncMsg!.t).assertEqual('resync');
+      expect(resyncMsg!.uciHistory !== undefined && resyncMsg!.uciHistory.length === 2).assertTrue();
+
+      const peerOff = parseOnlineMessage('{"t":"peer_offline","reason":"对手网络波动","graceSec":25}');
+      expect(peerOff !== undefined).assertTrue();
+      expect(peerOff!.graceSec).assertEqual(25);
+      expect(parseOnlineMessage('{"t":"peer_reconnected","roomId":"K7M9P2"}') !== undefined).assertTrue();
 
       expect(parseOnlineMessage('') === undefined).assertTrue();
       expect(parseOnlineMessage('{"t":"unknown_type"}') === undefined).assertTrue();

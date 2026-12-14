@@ -17,6 +17,9 @@ interface RoomSocketAttachment {
   name: string;
   color: PieceColor;
   leaveNotified?: boolean;
+  replaced?: boolean;
+  rateWindowStartMs?: number;
+  rateCount?: number;
 }
 
 interface MatchSocketAttachment {
@@ -33,6 +36,16 @@ interface RoomConfig {
   timeControlIdx: number;
   mode: 'friend' | 'match';
   started: boolean;
+  closed: boolean;
+  hostUserId: string;
+  guestUserId: string;
+  hostName: string;
+  guestName: string;
+  uciHistory: string[];
+  whiteTimeMs: number;
+  blackTimeMs: number;
+  disconnectedSeat?: 'host' | 'guest';
+  disconnectDeadlineMs?: number;
 }
 
 const TIME_CONTROL_INITIAL_SEC: number[] = [0, 180, 300, 600];
@@ -40,6 +53,20 @@ const ROOM_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const ROOM_DIGITS = '23456789';
 const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MATCH_STALE_MS = 25000;
+const RECONNECT_GRACE_MS = 25000;
+const MAX_WS_MESSAGE_BYTES = 8192;
+const RATE_LIMIT_WINDOW_MS = 5000;
+const RATE_LIMIT_MAX_MSGS = 60;
+const ALLOWED_RELAY_TYPES = new Set<string>([
+  'move',
+  'draw_offer',
+  'draw_reply',
+  'resign',
+  'timeout',
+  'rematch_offer',
+  'rematch_reply',
+  'leave'
+]);
 
 function generateRoomCode(): string {
   const bytes = new Uint8Array(8);
@@ -273,7 +300,7 @@ export class MatchmakingHub implements DurableObject {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== 'string') {
+    if (typeof message !== 'string' || message.length > MAX_WS_MESSAGE_BYTES) {
       return;
     }
     try {
@@ -314,9 +341,25 @@ export class ChessRoom implements DurableObject {
     this.ctx = ctx;
   }
 
+  private getActiveRoomSockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((s) => {
+      const m = s.deserializeAttachment() as RoomSocketAttachment | null;
+      return m !== null && m.replaced !== true;
+    });
+  }
+
   private rejectWithError(code: number, closeReason: string, message: string): Response {
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
+    // 标记为 replaced，避免关闭被拒连接时触发 webSocketClose 误向房间内正常棋手发 peer_offline / leave
+    pair[1].serializeAttachment({
+      seat: 'guest',
+      userId: '',
+      name: '',
+      color: 'w',
+      leaveNotified: true,
+      replaced: true
+    } as RoomSocketAttachment);
     pair[1].send(JSON.stringify({ t: 'error', reason: message }));
     pair[1].close(code, closeReason);
     return new Response(null, { status: 101, webSocket: pair[0] });
@@ -335,15 +378,92 @@ export class ChessRoom implements DurableObject {
     const reqTimeIdx = clampTimeIdx(url.searchParams.get('timeControlIdx'));
     const reqSeat = url.searchParams.get('seat') === 'guest' ? 'guest' : 'host';
 
-    const existingSockets = this.ctx.getWebSockets();
+    const existingSockets = this.getActiveRoomSockets();
     let cfg = await this.ctx.storage.get<RoomConfig>('config');
+
+    // 断线自动重连通道（严格校验房间状态、宽限期与原玩家 userId + seat，杜绝陌生人顶替）
+    if (action === 'reconnect') {
+      if (!cfg || !cfg.started || cfg.closed) {
+        return this.rejectWithError(4004, 'room_not_found', `对局房间 #${roomId} 已结束，无法重连`);
+      }
+      if (cfg.disconnectDeadlineMs && Date.now() > cfg.disconnectDeadlineMs) {
+        cfg.closed = true;
+        await this.ctx.storage.put('config', cfg);
+        return this.rejectWithError(4004, 'reconnect_expired', '断线重连已超时，对局已结束');
+      }
+      const expectedUserId = reqSeat === 'host' ? cfg.hostUserId : cfg.guestUserId;
+      if (!expectedUserId || expectedUserId !== userId) {
+        return this.rejectWithError(4011, 'duplicate_seat', '重连身份校验失败，无法恢复该席位');
+      }
+
+      // 清理同席位尚未释放的旧僵尸连接（标记 replaced 防止触发 peer_offline）
+      for (const oldWs of existingSockets) {
+        const oldMeta = oldWs.deserializeAttachment() as RoomSocketAttachment | null;
+        if (oldMeta && oldMeta.seat === reqSeat) {
+          oldMeta.replaced = true;
+          oldWs.serializeAttachment(oldMeta);
+          try {
+            oldWs.close(1000, 'reconnected_replaced');
+          } catch (_err) {}
+        }
+      }
+
+      const seatColor: PieceColor = reqSeat === 'host'
+        ? cfg.hostColor
+        : (cfg.hostColor === 'w' ? 'b' : 'w');
+      const seatName = reqSeat === 'host' ? cfg.hostName : cfg.guestName;
+
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      const attachment: RoomSocketAttachment = {
+        seat: reqSeat,
+        userId,
+        name: seatName || name,
+        color: seatColor,
+        leaveNotified: false,
+        replaced: false,
+        rateWindowStartMs: Date.now(),
+        rateCount: 0
+      };
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment(attachment);
+
+      cfg.disconnectedSeat = undefined;
+      cfg.disconnectDeadlineMs = undefined;
+      await this.ctx.storage.put('config', cfg);
+      await this.ctx.storage.deleteAlarm();
+
+      server.send(JSON.stringify({
+        t: 'resync',
+        v: 1,
+        roomId: cfg.roomId,
+        mode: cfg.mode,
+        hostName: cfg.hostName,
+        guestName: cfg.guestName,
+        hostColor: cfg.hostColor,
+        timeControlIdx: cfg.timeControlIdx,
+        whiteTimeMs: cfg.whiteTimeMs,
+        blackTimeMs: cfg.blackTimeMs,
+        uciHistory: cfg.uciHistory
+      }));
+
+      for (const peer of this.getActiveRoomSockets()) {
+        if (peer !== server) {
+          try {
+            peer.send(JSON.stringify({ t: 'peer_reconnected', roomId: cfg.roomId }));
+          } catch (_err) {}
+        }
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
 
     if (action === 'create' && existingSockets.length > 0) {
       return this.rejectWithError(4010, 'room_conflict', '房间号已被占用，请重试创建');
     }
 
     if (action === 'join') {
-      if (!cfg || existingSockets.length === 0) {
+      if (!cfg || existingSockets.length === 0 || cfg.closed) {
         return this.rejectWithError(4004, 'room_not_found', `房间 #${roomId} 不存在或已关闭`);
       }
       if (cfg.started) {
@@ -355,17 +475,26 @@ export class ChessRoom implements DurableObject {
       return this.rejectWithError(4009, 'room_full', `房间 #${roomId} 已满，正在对局中`);
     }
 
-    if (action === 'match_join' && cfg && cfg.started) {
+    if (action === 'match_join' && cfg && (cfg.started || cfg.closed)) {
       return this.rejectWithError(4009, 'room_started', `对局房间 #${roomId} 已失效，请重新匹配`);
     }
 
     if (action === 'create' || (action === 'match_join' && (!cfg || existingSockets.length === 0))) {
+      const initMs = TIME_CONTROL_INITIAL_SEC[reqTimeIdx] * 1000;
       cfg = {
         roomId,
         hostColor: reqHostColor,
         timeControlIdx: reqTimeIdx,
         mode: action === 'match_join' ? 'match' : 'friend',
-        started: false
+        started: false,
+        closed: false,
+        hostUserId: '',
+        guestUserId: '',
+        hostName: '',
+        guestName: '',
+        uciHistory: [],
+        whiteTimeMs: initMs,
+        blackTimeMs: initMs
       };
       await this.ctx.storage.put('config', cfg);
     }
@@ -390,11 +519,20 @@ export class ChessRoom implements DurableObject {
     const client = pair[0];
     const server = pair[1];
 
-    const attachment: RoomSocketAttachment = { seat, userId, name, color, leaveNotified: false };
+    const attachment: RoomSocketAttachment = {
+      seat,
+      userId,
+      name,
+      color,
+      leaveNotified: false,
+      replaced: false,
+      rateWindowStartMs: Date.now(),
+      rateCount: 0
+    };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
 
-    const socketsNow = this.ctx.getWebSockets();
+    const socketsNow = this.getActiveRoomSockets();
     if (socketsNow.length === 1) {
       server.send(JSON.stringify({
         t: 'room_created',
@@ -411,9 +549,6 @@ export class ChessRoom implements DurableObject {
   }
 
   private async startMatchForPair(sockets: WebSocket[], cfg: RoomConfig): Promise<void> {
-    cfg.started = true;
-    await this.ctx.storage.put('config', cfg);
-
     let hostWs = sockets[0];
     let guestWs = sockets[1];
     let hostMeta = hostWs.deserializeAttachment() as RoomSocketAttachment;
@@ -429,6 +564,19 @@ export class ChessRoom implements DurableObject {
     }
 
     const initMs = TIME_CONTROL_INITIAL_SEC[cfg.timeControlIdx] * 1000;
+    cfg.started = true;
+    cfg.closed = false;
+    cfg.hostUserId = hostMeta.userId;
+    cfg.guestUserId = guestMeta.userId;
+    cfg.hostName = hostMeta.name;
+    cfg.guestName = guestMeta.name;
+    cfg.uciHistory = [];
+    cfg.whiteTimeMs = initMs;
+    cfg.blackTimeMs = initMs;
+    cfg.disconnectedSeat = undefined;
+    cfg.disconnectDeadlineMs = undefined;
+    await this.ctx.storage.put('config', cfg);
+
     const payload = JSON.stringify({
       t: 'start',
       v: 1,
@@ -454,10 +602,40 @@ export class ChessRoom implements DurableObject {
     if (typeof message !== 'string') {
       return;
     }
+    if (message.length > MAX_WS_MESSAGE_BYTES) {
+      try {
+        ws.close(1009, 'message_too_large');
+      } catch (_err) {}
+      return;
+    }
+
+    // 单连接简单限流保护，防止异常客户端高频刷屏
+    const meta = ws.deserializeAttachment() as RoomSocketAttachment | null;
+    if (meta) {
+      const now = Date.now();
+      if (!meta.rateWindowStartMs || now - meta.rateWindowStartMs > RATE_LIMIT_WINDOW_MS) {
+        meta.rateWindowStartMs = now;
+        meta.rateCount = 1;
+      } else {
+        meta.rateCount = (meta.rateCount ?? 0) + 1;
+      }
+      if (meta.rateCount > RATE_LIMIT_MAX_MSGS) {
+        try {
+          ws.send(JSON.stringify({ t: 'error', reason: '操作过于频繁，请稍后重试' }));
+          ws.close(1008, 'rate_limited');
+        } catch (_err) {}
+        return;
+      }
+      ws.serializeAttachment(meta);
+    }
+
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(message) as Record<string, unknown>;
     } catch (_err) {
+      return;
+    }
+    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') {
       return;
     }
 
@@ -466,24 +644,64 @@ export class ChessRoom implements DurableObject {
       return;
     }
 
+    // 仅允许白名单内的棋局协议消息在房间内转发
+    if (!ALLOWED_RELAY_TYPES.has(msg.t)) {
+      return;
+    }
+
+    if (msg.t === 'move') {
+      const uci = typeof msg.uci === 'string' ? msg.uci.trim() : '';
+      if (uci.length < 4 || uci.length > 5) {
+        return;
+      }
+      const cfg = await this.ctx.storage.get<RoomConfig>('config');
+      if (cfg && cfg.started && !cfg.closed) {
+        const ply = typeof msg.ply === 'number' ? msg.ply : cfg.uciHistory.length + 1;
+        if (ply === cfg.uciHistory.length + 1 && cfg.uciHistory.length < 1000) {
+          cfg.uciHistory.push(uci);
+        }
+        if (typeof msg.whiteTimeMs === 'number' && Number.isFinite(msg.whiteTimeMs) && msg.whiteTimeMs >= 0) {
+          cfg.whiteTimeMs = Math.floor(msg.whiteTimeMs);
+        }
+        if (typeof msg.blackTimeMs === 'number' && Number.isFinite(msg.blackTimeMs) && msg.blackTimeMs >= 0) {
+          cfg.blackTimeMs = Math.floor(msg.blackTimeMs);
+        }
+        await this.ctx.storage.put('config', cfg);
+      }
+    }
+
     if (msg.t === 'rematch_reply' && msg.accepted === true) {
       const cfg = await this.ctx.storage.get<RoomConfig>('config');
-      if (cfg && (msg.hostColor === 'w' || msg.hostColor === 'b')) {
-        cfg.hostColor = msg.hostColor as PieceColor;
+      if (cfg) {
+        if (msg.hostColor === 'w' || msg.hostColor === 'b') {
+          cfg.hostColor = msg.hostColor as PieceColor;
+        }
+        const initMs = TIME_CONTROL_INITIAL_SEC[cfg.timeControlIdx] * 1000;
+        cfg.uciHistory = [];
+        cfg.whiteTimeMs = typeof msg.whiteTimeMs === 'number' && msg.whiteTimeMs >= 0 ? Math.floor(msg.whiteTimeMs) : initMs;
+        cfg.blackTimeMs = typeof msg.blackTimeMs === 'number' && msg.blackTimeMs >= 0 ? Math.floor(msg.blackTimeMs) : initMs;
+        cfg.disconnectedSeat = undefined;
+        cfg.disconnectDeadlineMs = undefined;
         await this.ctx.storage.put('config', cfg);
       }
     }
 
     if (msg.t === 'leave') {
-      const meta = ws.deserializeAttachment() as RoomSocketAttachment | null;
       if (meta) {
         meta.leaveNotified = true;
         ws.serializeAttachment(meta);
       }
+      const cfg = await this.ctx.storage.get<RoomConfig>('config');
+      if (cfg) {
+        cfg.started = true;
+        cfg.closed = true;
+        await this.ctx.storage.put('config', cfg);
+      }
+      await this.ctx.storage.deleteAlarm();
     }
 
     // 转发给同房间另一位棋手
-    const peers = this.ctx.getWebSockets();
+    const peers = this.getActiveRoomSockets();
     for (const peer of peers) {
       if (peer !== ws) {
         try {
@@ -493,11 +711,6 @@ export class ChessRoom implements DurableObject {
     }
 
     if (msg.t === 'leave') {
-      const cfg = await this.ctx.storage.get<RoomConfig>('config');
-      if (cfg && !cfg.started) {
-        cfg.started = true;
-        await this.ctx.storage.put('config', cfg);
-      }
       try {
         ws.close(1000, 'leave');
       } catch (_err) {}
@@ -506,8 +719,33 @@ export class ChessRoom implements DurableObject {
 
   async webSocketClose(ws: WebSocket): Promise<void> {
     const meta = ws.deserializeAttachment() as RoomSocketAttachment | null;
-    const alreadyNotified = meta?.leaveNotified === true;
-    const remaining = this.ctx.getWebSockets().filter((s) => s !== ws);
+    if (!meta || meta.replaced === true) {
+      return;
+    }
+    const alreadyNotified = meta.leaveNotified === true;
+    const remaining = this.getActiveRoomSockets().filter((s) => s !== ws);
+    const cfg = await this.ctx.storage.get<RoomConfig>('config');
+
+    // 若对局进行中且对手并非主动退出，则进入 25 秒断线重连宽限期
+    if (!alreadyNotified && cfg && cfg.started && !cfg.closed) {
+      const deadline = Date.now() + RECONNECT_GRACE_MS;
+      cfg.disconnectedSeat = meta?.seat;
+      cfg.disconnectDeadlineMs = deadline;
+      await this.ctx.storage.put('config', cfg);
+      await this.ctx.storage.setAlarm(deadline);
+      const graceSec = Math.ceil(RECONNECT_GRACE_MS / 1000);
+      for (const peer of remaining) {
+        try {
+          peer.send(JSON.stringify({
+            t: 'peer_offline',
+            reason: `对手网络波动，正在等待重连（${graceSec} 秒）…`,
+            graceSec
+          }));
+        } catch (_err) {}
+      }
+      return;
+    }
+
     if (!alreadyNotified) {
       for (const peer of remaining) {
         try {
@@ -516,13 +754,37 @@ export class ChessRoom implements DurableObject {
       }
     }
     if (remaining.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.delete('config');
+    } else if (cfg) {
+      cfg.started = true;
+      cfg.closed = true;
+      await this.ctx.storage.put('config', cfg);
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const cfg = await this.ctx.storage.get<RoomConfig>('config');
+    if (!cfg || cfg.closed) {
+      return;
+    }
+    const activeSockets = this.getActiveRoomSockets();
+    if (activeSockets.length >= 2) {
+      cfg.disconnectedSeat = undefined;
+      cfg.disconnectDeadlineMs = undefined;
+      await this.ctx.storage.put('config', cfg);
+      return;
+    }
+    cfg.closed = true;
+    for (const peer of activeSockets) {
+      try {
+        peer.send(JSON.stringify({ t: 'leave', reason: '对手断线超时，对局已中断' }));
+      } catch (_err) {}
+    }
+    if (activeSockets.length === 0) {
       await this.ctx.storage.delete('config');
     } else {
-      const cfg = await this.ctx.storage.get<RoomConfig>('config');
-      if (cfg && !cfg.started) {
-        cfg.started = true;
-        await this.ctx.storage.put('config', cfg);
-      }
+      await this.ctx.storage.put('config', cfg);
     }
   }
 

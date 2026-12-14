@@ -13,7 +13,20 @@ const ROOM_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const ROOM_DIGITS = '23456789';
 const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MATCH_STALE_MS = 25000;
-const MAX_WS_PAYLOAD_BYTES = 1048576;
+const DEFAULT_RECONNECT_GRACE_MS = 25000;
+const MAX_WS_PAYLOAD_BYTES = 8192;
+const RATE_LIMIT_WINDOW_MS = 5000;
+const RATE_LIMIT_MAX_MSGS = 60;
+const ALLOWED_RELAY_TYPES = new Set([
+  'move',
+  'draw_offer',
+  'draw_reply',
+  'resign',
+  'timeout',
+  'rematch_offer',
+  'rematch_reply',
+  'leave'
+]);
 
 function generateRoomCode() {
   const bytes = crypto.randomBytes(8);
@@ -98,6 +111,10 @@ class SimpleWsSocket {
       if (payloadLen === 126) {
         if (this.buffer.length < 4) return;
         payloadLen = this.buffer.readUInt16BE(2);
+        if (payloadLen > MAX_WS_PAYLOAD_BYTES) {
+          this.close(1009, 'message_too_large');
+          return;
+        }
         offset = 4;
       } else if (payloadLen === 127) {
         if (this.buffer.length < 10) return;
@@ -236,11 +253,21 @@ class SimpleWsSocket {
   }
 }
 
-export function createAtelierOnlineServer() {
-  /** @type {Map<string, { config: any, peers: Array<{ ws: SimpleWsSocket, seat: string, userId: string, name: string, color: string, leaveNotified: boolean }> }>} */
+export function createAtelierOnlineServer(options = {}) {
+  const reconnectGraceMs = typeof options.reconnectGraceMs === 'number' && options.reconnectGraceMs > 0
+    ? options.reconnectGraceMs
+    : DEFAULT_RECONNECT_GRACE_MS;
+  /** @type {Map<string, { config: any, peers: Array<{ ws: SimpleWsSocket, seat: string, userId: string, name: string, color: string, leaveNotified: boolean, replaced: boolean, rateWindowStartMs: number, rateCount: number }>, graceTimer: any }>} */
   const rooms = new Map();
   /** @type {Array<{ ws: SimpleWsSocket, userId: string, name: string, timeControlIdx: number, joinedAtMs: number, lastSeenMs: number }>} */
   const matchQueue = [];
+
+  function clearRoomGraceTimer(room) {
+    if (room && room.graceTimer) {
+      clearTimeout(room.graceTimer);
+      room.graceTimer = null;
+    }
+  }
 
   function generateUniqueRoomCode() {
     for (let i = 0; i < 16; i++) {
@@ -372,13 +399,219 @@ export function createAtelierOnlineServer() {
     const reqSeat = url.searchParams.get('seat') === 'guest' ? 'guest' : 'host';
 
     let room = rooms.get(roomId);
+
+    const attachPeerHandlers = (targetRoom, peerObj) => {
+      peerObj.ws.onMessage = (text) => {
+        if (text.length > MAX_WS_PAYLOAD_BYTES) {
+          peerObj.ws.close(1009, 'message_too_large');
+          return;
+        }
+        const now = Date.now();
+        if (now - peerObj.rateWindowStartMs > RATE_LIMIT_WINDOW_MS) {
+          peerObj.rateWindowStartMs = now;
+          peerObj.rateCount = 1;
+        } else {
+          peerObj.rateCount++;
+        }
+        if (peerObj.rateCount > RATE_LIMIT_MAX_MSGS) {
+          peerObj.ws.sendJson({ t: 'error', reason: '操作过于频繁，请稍后重试' });
+          peerObj.ws.closeAfterFlush(1008, 'rate_limited');
+          return;
+        }
+
+        let msg;
+        try {
+          msg = JSON.parse(text);
+        } catch (_err) {
+          return;
+        }
+        if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') {
+          return;
+        }
+        if (msg.t === 'ping') {
+          peerObj.ws.sendJson({ t: 'pong', ts: typeof msg.ts === 'number' ? msg.ts : Date.now() });
+          return;
+        }
+        if (!ALLOWED_RELAY_TYPES.has(msg.t)) {
+          return;
+        }
+        if (msg.t === 'move') {
+          const uci = typeof msg.uci === 'string' ? msg.uci.trim() : '';
+          if (uci.length < 4 || uci.length > 5) {
+            return;
+          }
+          if (targetRoom.config.started && !targetRoom.config.closed) {
+            const ply = typeof msg.ply === 'number' ? msg.ply : targetRoom.config.uciHistory.length + 1;
+            if (ply === targetRoom.config.uciHistory.length + 1 && targetRoom.config.uciHistory.length < 1000) {
+              targetRoom.config.uciHistory.push(uci);
+            }
+            if (typeof msg.whiteTimeMs === 'number' && Number.isFinite(msg.whiteTimeMs) && msg.whiteTimeMs >= 0) {
+              targetRoom.config.whiteTimeMs = Math.floor(msg.whiteTimeMs);
+            }
+            if (typeof msg.blackTimeMs === 'number' && Number.isFinite(msg.blackTimeMs) && msg.blackTimeMs >= 0) {
+              targetRoom.config.blackTimeMs = Math.floor(msg.blackTimeMs);
+            }
+          }
+        }
+        if (msg.t === 'rematch_reply' && msg.accepted === true) {
+          if (msg.hostColor === 'w' || msg.hostColor === 'b') {
+            targetRoom.config.hostColor = msg.hostColor;
+          }
+          const initMs = TIME_CONTROL_INITIAL_SEC[targetRoom.config.timeControlIdx] * 1000;
+          targetRoom.config.uciHistory = [];
+          targetRoom.config.whiteTimeMs = typeof msg.whiteTimeMs === 'number' && msg.whiteTimeMs >= 0
+            ? Math.floor(msg.whiteTimeMs) : initMs;
+          targetRoom.config.blackTimeMs = typeof msg.blackTimeMs === 'number' && msg.blackTimeMs >= 0
+            ? Math.floor(msg.blackTimeMs) : initMs;
+          targetRoom.config.disconnectedSeat = undefined;
+          targetRoom.config.disconnectDeadlineMs = undefined;
+        }
+        if (msg.t === 'leave') {
+          peerObj.leaveNotified = true;
+          targetRoom.config.started = true;
+          targetRoom.config.closed = true;
+          clearRoomGraceTimer(targetRoom);
+        }
+        for (const other of targetRoom.peers) {
+          if (other.ws !== peerObj.ws) {
+            other.ws.sendText(text);
+          }
+        }
+        if (msg.t === 'leave') {
+          peerObj.ws.close(1000, 'leave');
+        }
+      };
+
+      peerObj.ws.onClose = () => {
+        if (peerObj.replaced) {
+          return;
+        }
+        const idx = targetRoom.peers.indexOf(peerObj);
+        if (idx >= 0) {
+          targetRoom.peers.splice(idx, 1);
+        }
+        // 对局中非主动离开：开启重连宽限期，通知对手等待重连
+        if (!peerObj.leaveNotified && targetRoom.config.started && !targetRoom.config.closed) {
+          clearRoomGraceTimer(targetRoom);
+          targetRoom.config.disconnectedSeat = peerObj.seat;
+          targetRoom.config.disconnectDeadlineMs = Date.now() + reconnectGraceMs;
+          const graceSec = Math.max(1, Math.ceil(reconnectGraceMs / 1000));
+          for (const other of targetRoom.peers) {
+            other.ws.sendJson({
+              t: 'peer_offline',
+              reason: `对手网络波动，正在等待重连（${graceSec} 秒）…`,
+              graceSec
+            });
+          }
+          targetRoom.graceTimer = setTimeout(() => {
+            targetRoom.graceTimer = null;
+            if (targetRoom.config.closed || targetRoom.peers.length >= 2) {
+              return;
+            }
+            targetRoom.config.closed = true;
+            for (const other of targetRoom.peers) {
+              other.ws.sendJson({ t: 'leave', reason: '对手断线超时，对局已中断' });
+            }
+            if (targetRoom.peers.length === 0) {
+              rooms.delete(targetRoom.config.roomId);
+            }
+          }, reconnectGraceMs);
+          return;
+        }
+
+        if (!peerObj.leaveNotified) {
+          for (const other of targetRoom.peers) {
+            other.ws.sendJson({ t: 'leave', reason: '对手已离开房间' });
+          }
+        }
+        if (targetRoom.peers.length === 0) {
+          clearRoomGraceTimer(targetRoom);
+          rooms.delete(targetRoom.config.roomId);
+        } else {
+          targetRoom.config.started = true;
+          targetRoom.config.closed = true;
+        }
+      };
+    };
+
+    // 断线自动重连通道（严格校验原玩家 userId 与席位）
+    if (action === 'reconnect') {
+      if (!room || !room.config.started || room.config.closed) {
+        ws.sendJson({ t: 'error', reason: `对局房间 #${roomId} 已结束，无法重连` });
+        ws.closeAfterFlush(4004, 'room_not_found');
+        return;
+      }
+      if (room.config.disconnectDeadlineMs && Date.now() > room.config.disconnectDeadlineMs) {
+        room.config.closed = true;
+        ws.sendJson({ t: 'error', reason: '断线重连已超时，对局已结束' });
+        ws.closeAfterFlush(4004, 'reconnect_expired');
+        return;
+      }
+      const expectedUserId = reqSeat === 'host' ? room.config.hostUserId : room.config.guestUserId;
+      if (!expectedUserId || expectedUserId !== userId) {
+        ws.sendJson({ t: 'error', reason: '重连身份校验失败，无法恢复该席位' });
+        ws.closeAfterFlush(4011, 'duplicate_seat');
+        return;
+      }
+
+      for (let i = room.peers.length - 1; i >= 0; i--) {
+        if (room.peers[i].seat === reqSeat) {
+          const oldPeer = room.peers.splice(i, 1)[0];
+          oldPeer.replaced = true;
+          oldPeer.ws.close(1000, 'reconnected_replaced');
+        }
+      }
+
+      clearRoomGraceTimer(room);
+      room.config.disconnectedSeat = undefined;
+      room.config.disconnectDeadlineMs = undefined;
+
+      const seatColor = reqSeat === 'host'
+        ? room.config.hostColor
+        : (room.config.hostColor === 'w' ? 'b' : 'w');
+      const seatName = reqSeat === 'host' ? room.config.hostName : room.config.guestName;
+      const peerObj = {
+        ws,
+        seat: reqSeat,
+        userId,
+        name: seatName || name,
+        color: seatColor,
+        leaveNotified: false,
+        replaced: false,
+        rateWindowStartMs: Date.now(),
+        rateCount: 0
+      };
+      room.peers.push(peerObj);
+      attachPeerHandlers(room, peerObj);
+
+      ws.sendJson({
+        t: 'resync',
+        v: 1,
+        roomId: room.config.roomId,
+        mode: room.config.mode,
+        hostName: room.config.hostName,
+        guestName: room.config.guestName,
+        hostColor: room.config.hostColor,
+        timeControlIdx: room.config.timeControlIdx,
+        whiteTimeMs: room.config.whiteTimeMs,
+        blackTimeMs: room.config.blackTimeMs,
+        uciHistory: room.config.uciHistory
+      });
+      for (const other of room.peers) {
+        if (other.ws !== ws) {
+          other.ws.sendJson({ t: 'peer_reconnected', roomId: room.config.roomId });
+        }
+      }
+      return;
+    }
+
     if (action === 'create' && room && room.peers.length > 0) {
       ws.sendJson({ t: 'error', reason: '房间号已被占用，请重试创建' });
       ws.closeAfterFlush(4010, 'room_conflict');
       return;
     }
     if (action === 'join') {
-      if (!room || room.peers.length === 0) {
+      if (!room || room.peers.length === 0 || room.config.closed) {
         ws.sendJson({ t: 'error', reason: `房间 #${roomId} 不存在或已关闭` });
         ws.closeAfterFlush(4004, 'room_not_found');
         return;
@@ -394,22 +627,32 @@ export function createAtelierOnlineServer() {
       ws.closeAfterFlush(4009, 'room_full');
       return;
     }
-    if (action === 'match_join' && room && room.config.started) {
+    if (action === 'match_join' && room && (room.config.started || room.config.closed)) {
       ws.sendJson({ t: 'error', reason: `对局房间 #${roomId} 已失效，请重新匹配` });
       ws.closeAfterFlush(4009, 'room_started');
       return;
     }
 
     if (action === 'create' || (action === 'match_join' && (!room || room.peers.length === 0))) {
+      const initMs = TIME_CONTROL_INITIAL_SEC[reqTimeIdx] * 1000;
       room = {
         config: {
           roomId,
           hostColor: reqHostColor,
           timeControlIdx: reqTimeIdx,
           mode: action === 'match_join' ? 'match' : 'friend',
-          started: false
+          started: false,
+          closed: false,
+          hostUserId: '',
+          guestUserId: '',
+          hostName: '',
+          guestName: '',
+          uciHistory: [],
+          whiteTimeMs: initMs,
+          blackTimeMs: initMs
         },
-        peers: []
+        peers: [],
+        graceTimer: null
       };
       rooms.set(roomId, room);
     }
@@ -427,53 +670,19 @@ export function createAtelierOnlineServer() {
     const color = seat === 'host'
       ? room.config.hostColor
       : (room.config.hostColor === 'w' ? 'b' : 'w');
-    const peerObj = { ws, seat, userId, name, color, leaveNotified: false };
+    const peerObj = {
+      ws,
+      seat,
+      userId,
+      name,
+      color,
+      leaveNotified: false,
+      replaced: false,
+      rateWindowStartMs: Date.now(),
+      rateCount: 0
+    };
     room.peers.push(peerObj);
-
-    ws.onMessage = (text) => {
-      let msg;
-      try {
-        msg = JSON.parse(text);
-      } catch (_err) {
-        return;
-      }
-      if (msg.t === 'ping') {
-        ws.sendJson({ t: 'pong', ts: typeof msg.ts === 'number' ? msg.ts : Date.now() });
-        return;
-      }
-      if (msg.t === 'rematch_reply' && msg.accepted === true && (msg.hostColor === 'w' || msg.hostColor === 'b')) {
-        room.config.hostColor = msg.hostColor;
-      }
-      if (msg.t === 'leave') {
-        peerObj.leaveNotified = true;
-      }
-      for (const other of room.peers) {
-        if (other.ws !== ws) {
-          other.ws.sendText(text);
-        }
-      }
-      if (msg.t === 'leave') {
-        room.config.started = true;
-        ws.close(1000, 'leave');
-      }
-    };
-
-    ws.onClose = () => {
-      const idx = room.peers.indexOf(peerObj);
-      if (idx >= 0) {
-        room.peers.splice(idx, 1);
-      }
-      if (!peerObj.leaveNotified) {
-        for (const other of room.peers) {
-          other.ws.sendJson({ t: 'leave', reason: '对手已离开房间' });
-        }
-      }
-      if (room.peers.length === 0) {
-        rooms.delete(roomId);
-      } else {
-        room.config.started = true;
-      }
-    };
+    attachPeerHandlers(room, peerObj);
 
     if (room.peers.length === 1) {
       ws.sendJson({
@@ -485,6 +694,7 @@ export function createAtelierOnlineServer() {
       });
     } else if (room.peers.length === 2) {
       room.config.started = true;
+      room.config.closed = false;
       let hostPeer = room.peers[0];
       let guestPeer = room.peers[1];
       if (hostPeer.seat === 'guest' && guestPeer.seat === 'host') {
@@ -492,6 +702,13 @@ export function createAtelierOnlineServer() {
         guestPeer = room.peers[0];
       }
       const initMs = TIME_CONTROL_INITIAL_SEC[room.config.timeControlIdx] * 1000;
+      room.config.hostUserId = hostPeer.userId;
+      room.config.guestUserId = guestPeer.userId;
+      room.config.hostName = hostPeer.name;
+      room.config.guestName = guestPeer.name;
+      room.config.uciHistory = [];
+      room.config.whiteTimeMs = initMs;
+      room.config.blackTimeMs = initMs;
       const startPayload = {
         t: 'start',
         v: 1,

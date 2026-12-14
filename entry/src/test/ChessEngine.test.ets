@@ -27,7 +27,11 @@ import {
   resolvePieceSkinPalette
 } from '../main/ets/model/AtelierTheme';
 import { chessStatsService } from '../main/ets/service/ChessStatsService';
-import { getTodayUtcDateKey, parseLichessApiPayload } from '../main/ets/service/LichessPuzzleService';
+import {
+  getTodayUtcDateKey,
+  normalizePuzzleStartFen,
+  parseLichessApiPayload
+} from '../main/ets/service/LichessPuzzleService';
 import { buildPgnString, STANDARD_INITIAL_FEN } from '../main/ets/service/PgnService';
 
 function playUciSequence(engine: ChessEngine, moves: string[]): boolean {
@@ -429,6 +433,71 @@ export default function chessEngineTest() {
       // UTC 日期格式化验证
       const utcKey = getTodayUtcDateKey(Date.UTC(2026, 11, 13, 0, 30, 0));
       expect(utcKey).assertEqual('2026-12-13');
+
+      // 直接使用 Lichess puzzle.fen 且将高 halfMoveClock 归零，避免中途误触 50 步判和锁死
+      expect(normalizePuzzleStartFen('8/p2k2P1/1p3Pr1/2b5/4K2P/2P5/P7/8 w - - 98 46'))
+        .assertEqual('8/p2k2P1/1p3Pr1/2b5/4K2P/2P5/P7/8 w - - 0 46');
+      const fenDirect = parseLichessApiPayload({
+        puzzle: {
+          id: 'KzuXs',
+          rating: 1931,
+          fen: '8/p2k2P1/1p3Pr1/2b5/4K2P/2P5/P7/8 w - - 99 46',
+          solution: ['h4h5', 'g6f6', 'g7g8q'],
+          themes: ['endgame', 'promotion']
+        }
+      }, '今日', 'Lichess 每日真题');
+      expect(fenDirect !== undefined).assertTrue();
+      expect(fenDirect!.playerColor).assertEqual('w');
+      expect(fenDirect!.fen).assertEqual('8/p2k2P1/1p3Pr1/2b5/4K2P/2P5/P7/8 w - - 0 46');
+      expect(fenDirect!.solutionUci[2]).assertEqual('g7g8q');
+
+      // 兼容 Lichess 王车易位 UCI（e1h1 -> 归一化为标准 e1g1）
+      const castlePuz = parseLichessApiPayload({
+        puzzle: {
+          id: 'castle1',
+          rating: 1400,
+          fen: 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1',
+          solution: ['e1h1'],
+          themes: ['short']
+        }
+      }, '1', 'Lichess');
+      expect(castlePuz !== undefined).assertTrue();
+      expect(castlePuz!.solutionUci[0]).assertEqual('e1g1');
+    });
+
+    it('strict_mode_equivalent_forced_mates_and_p41_discovered_check', 0, () => {
+      // p34: 标准解 e7d8q，等效最优变招 d1d8 与 e7d8r 均构成强制两步杀
+      const p34 = CHESS_PUZZLES.find((p) => p.id === 'p34_promo_sac_m2');
+      expect(p34 !== undefined).assertTrue();
+      for (const altUci of ['d1d8', 'e7d8r', 'e7d8q']) {
+        const eng = new ChessEngine();
+        eng.loadFen(p34!.fen);
+        const m = eng.findLegalMoveByUci(altUci);
+        expect(m !== undefined).assertTrue();
+        eng.makeMove(m!);
+        expect(eng.isOpponentForcedMatedIn(1)).assertTrue();
+      }
+
+      // p32: 标准解 e2e8，等效最优变招 b3f7（Qxf7+）同样构成强制三步杀
+      const p32 = CHESS_PUZZLES.find((p) => p.id === 'p32_overload_f7_m3');
+      expect(p32 !== undefined).assertTrue();
+      const eng32 = new ChessEngine();
+      eng32.loadFen(p32!.fen);
+      const altQxf7 = eng32.findLegalMoveByUci('b3f7');
+      expect(altQxf7 !== undefined).assertTrue();
+      eng32.makeMove(altQxf7!);
+      expect(eng32.isOpponentForcedMatedIn(2)).assertTrue();
+
+      // p41: 白马跳离 g 线制造白车 g1 真实闪将（Ne6+）
+      const p41 = CHESS_PUZZLES.find((p) => p.id === 'p41_discovered_check_queen');
+      expect(p41 !== undefined).assertTrue();
+      const eng41 = new ChessEngine();
+      eng41.loadFen(p41!.fen);
+      const ne6 = eng41.findLegalMoveByUci('g5e6');
+      expect(ne6 !== undefined).assertTrue();
+      const rec41 = eng41.makeMove(ne6!);
+      expect(rec41.san).assertEqual('Ne6+');
+      expect(eng41.isInCheck('b')).assertTrue();
     });
 
     it('game_analysis_and_tactical_analyzer_accuracy', 0, () => {

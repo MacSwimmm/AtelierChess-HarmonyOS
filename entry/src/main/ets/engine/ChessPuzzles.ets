@@ -579,7 +579,7 @@ export const CHESS_PUZZLES: ChessPuzzle[] = [
     difficulty: 2,
     rating: 1540,
     playerColor: 'w',
-    fen: '6k1/2q1p2p/8/6N1/8/8/5PPP/6RK w - - 0 1',
+    fen: '6k1/2q1p2p/8/6N1/8/8/5P1P/6RK w - - 0 1',
     solutionUci: ['g5e6', 'g8h8', 'e6c7'],
     hintText: '白马移开 g 线制造白车闪将，顺势落在 e6 格直接捉死黑后 c7！'
   },

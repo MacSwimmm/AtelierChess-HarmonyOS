@@ -767,8 +767,82 @@ export class ChessEngine {
           return m;
         }
       }
+      // 兼容 Lichess / Chess960 王车易位 UCI（如 e1h1 -> 短易位，e1a1 -> 长易位）
+      if (promoChar.length === 0 && m.piece.kind === 'k' && m.fromRow === toSq.row) {
+        if (m.isCastleKingside && toSq.col === 7) {
+          return m;
+        }
+        if (m.isCastleQueenside && toSq.col === 0) {
+          return m;
+        }
+      }
     }
     return undefined;
+  }
+
+  /**
+   * 判断当前轮走方是否存在一步直接将杀着法
+   */
+  public hasForcedMateInOne(): boolean {
+    const legal = this.getAllLegalMoves();
+    for (const m of legal) {
+      this.makeMove(m);
+      const isMate = this.getGameStatus() === 'checkmate';
+      this.undoMove();
+      if (isMate) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 玩家刚落子后（当前轮到对手），同步快速校验对手是否已落入强制 N 步被杀网（支持 1~2 步剩余玩家着法）
+   * 用于「仅最优解」模式下即时认可等效强制杀棋变招（如 p32/p34/p59/p60），零引擎延迟。
+   */
+  public isOpponentForcedMatedIn(playerMovesRemaining: number): boolean {
+    const status = this.getGameStatus();
+    if (status === 'checkmate') {
+      return true;
+    }
+    if (status !== 'playing' && status !== 'check') {
+      return false;
+    }
+    if (playerMovesRemaining <= 0) {
+      return false;
+    }
+    const opponentReplies = this.getAllLegalMoves();
+    if (opponentReplies.length === 0) {
+      return false;
+    }
+    for (const reply of opponentReplies) {
+      this.makeMove(reply);
+      let playerCanForceMate = false;
+      if (playerMovesRemaining === 1) {
+        playerCanForceMate = this.hasForcedMateInOne();
+      } else {
+        // 2 步剩余杀棋（即 3 步杀首着）：要求玩家续着为将军以保证毫秒级无卡顿响应
+        const nextMoves = this.getAllLegalMoves();
+        for (const nm of nextMoves) {
+          this.makeMove(nm);
+          const nextStatus = this.getGameStatus();
+          if (nextStatus === 'checkmate') {
+            playerCanForceMate = true;
+          } else if (nextStatus === 'check' && this.isOpponentForcedMatedIn(playerMovesRemaining - 1)) {
+            playerCanForceMate = true;
+          }
+          this.undoMove();
+          if (playerCanForceMate) {
+            break;
+          }
+        }
+      }
+      this.undoMove();
+      if (!playerCanForceMate) {
+        return false;
+      }
+    }
+    return true;
   }
 
   public makeMove(move: ChessMove): MoveRecord {

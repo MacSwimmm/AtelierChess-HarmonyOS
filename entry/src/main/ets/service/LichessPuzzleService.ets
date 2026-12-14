@@ -28,6 +28,7 @@ interface LichessPuzzlePayload {
   id?: string;
   rating?: number;
   initialPly?: number;
+  fen?: string;
   solution?: string[];
   themes?: string[];
 }
@@ -41,7 +42,7 @@ interface LichessApiResponse {
  * 精选公开高评分 Lichess 真实题号池（供在线「扩充 Lichess 题库」实时拉取，无需登录）
  */
 const CURATED_LICHESS_IDS: string[] = [
-  '00sHx', '00sJ9', '00sO1', '00sJb', '00sPx',
+  '00sHx', '00sJ9', '00sO1', '00sJb',
   '0008Q', '0009B', '000Zo', '000aY', '000h0',
   '000hf', '000lC', '000rO', '00143', '0018S'
 ];
@@ -100,6 +101,45 @@ function translateLichessTheme(themes: string[]): [PuzzleCategory, string, strin
 }
 
 /**
+ * 将残局起始 FEN 的半回合计数（halfMoveClock）归零，防止长局残留高计数在解题中途误触发 50 步判和锁死棋盘
+ */
+export function normalizePuzzleStartFen(fen: string): string {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 4) {
+    return fen.trim();
+  }
+  const fullMove = parts[5] ?? '1';
+  return `${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]} 0 ${fullMove}`;
+}
+
+/**
+ * 校验并归一化残局起始局面与整条标准解：返回归一化后的标准 UCI 列表（兼容 Lichess 王车易位 UCI 与大小写）
+ */
+function verifyAndNormalizePuzzleLine(startFen: string, rawSolution: string[]): string[] | undefined {
+  if (startFen.trim().length < 10 || !Array.isArray(rawSolution) || rawSolution.length === 0) {
+    return undefined;
+  }
+  const verifyEngine = new ChessEngine();
+  verifyEngine.loadFen(startFen);
+  if (!verifyEngine.findKing('w') || !verifyEngine.findKing('b') || verifyEngine.isGameOver()) {
+    return undefined;
+  }
+  const normalizedSolution: string[] = [];
+  for (const uci of rawSolution) {
+    if (typeof uci !== 'string' || uci.trim().length < 4) {
+      return undefined;
+    }
+    const stepMove = verifyEngine.findLegalMoveByUci(uci);
+    if (!stepMove) {
+      return undefined;
+    }
+    normalizedSolution.push(verifyEngine.moveToUci(stepMove));
+    verifyEngine.makeMove(stepMove);
+  }
+  return normalizedSolution;
+}
+
+/**
  * 将 Lichess API 返回的 JSON 解析并校验为本地可直接游玩的 ChessPuzzle（纯函数，可单元测试）
  */
 export function parseLichessApiPayload(
@@ -109,73 +149,80 @@ export function parseLichessApiPayload(
 ): ChessPuzzle | undefined {
   const game = payload.game;
   const puz = payload.puzzle;
-  if (!game || !puz || !game.pgn || !puz.id || !Array.isArray(puz.solution) || puz.solution.length === 0) {
+  if (!puz || !puz.id || !Array.isArray(puz.solution) || puz.solution.length === 0) {
     return undefined;
   }
-
-  const rawTokens = game.pgn
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\{[^}]*\}/g, ' ')
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\$\d+/g, ' ')
-    .replace(/\d+\.\.\./g, ' ')
-    .replace(/\d+\./g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter((tok: string) => tok.length > 0 && tok !== '*' && tok !== '1-0' && tok !== '0-1' && tok !== '1/2-1/2');
-
-  const initialPly = (typeof puz.initialPly === 'number' && Number.isInteger(puz.initialPly))
-    ? puz.initialPly
-    : rawTokens.length;
   const firstSolutionUci = puz.solution[0];
   if (typeof firstSolutionUci !== 'string' || firstSolutionUci.trim().length < 4) {
     return undefined;
   }
 
-  // Lichess API 的 initialPly 通常是 0-based（需要走到 initialPly + 1 步），兼容检查 initialPly + 1 与 initialPly
-  const candidateTargets: number[] = [initialPly + 1, initialPly];
-  let matchedEngine: ChessEngine | undefined = undefined;
+  let startFen: string = '';
+  let normalizedSolution: string[] | undefined = undefined;
 
-  for (const targetCount of candidateTargets) {
-    if (!Number.isInteger(targetCount) || targetCount < 0 || targetCount > rawTokens.length) {
-      continue;
-    }
-    const eng = new ChessEngine();
-    let ok = true;
-    for (let i = 0; i < targetCount; i++) {
-      const m = eng.findLegalMoveBySan(rawTokens[i]);
-      if (!m) {
-        ok = false;
-        break;
-      }
-      eng.makeMove(m);
-    }
-    if (ok && eng.findLegalMoveByUci(firstSolutionUci)) {
-      matchedEngine = eng;
-      break;
+  // 1. 优先采用 Lichess API 直接下发的 puzzle.fen（更精准且无需重放近百步 PGN）
+  if (typeof puz.fen === 'string' && puz.fen.trim().length >= 10) {
+    const candidateFen = normalizePuzzleStartFen(puz.fen);
+    const verified = verifyAndNormalizePuzzleLine(candidateFen, puz.solution);
+    if (verified) {
+      startFen = candidateFen;
+      normalizedSolution = verified;
     }
   }
 
-  if (!matchedEngine) {
+  // 2. 回退路径：从 game.pgn 按 initialPly 还原起始局面（兼容仅提供 PGN 的响应）
+  if (!normalizedSolution && game && typeof game.pgn === 'string' && game.pgn.trim().length > 0) {
+    const rawTokens = game.pgn
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\{[^}]*\}/g, ' ')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\$\d+/g, ' ')
+      .replace(/\d+\.\.\./g, ' ')
+      .replace(/\d+\./g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((tok: string) => tok.length > 0 && tok !== '*' && tok !== '1-0' && tok !== '0-1' && tok !== '1/2-1/2');
+
+    const initialPly = (typeof puz.initialPly === 'number' && Number.isInteger(puz.initialPly))
+      ? puz.initialPly
+      : rawTokens.length;
+
+    // Lichess API 的 initialPly 通常是 0-based（需要走到 initialPly + 1 步），兼容检查 initialPly + 1 与 initialPly
+    const candidateTargets: number[] = [initialPly + 1, initialPly];
+    for (const targetCount of candidateTargets) {
+      if (!Number.isInteger(targetCount) || targetCount < 0 || targetCount > rawTokens.length) {
+        continue;
+      }
+      const eng = new ChessEngine();
+      let ok = true;
+      for (let i = 0; i < targetCount; i++) {
+        const m = eng.findLegalMoveBySan(rawTokens[i]);
+        if (!m) {
+          ok = false;
+          break;
+        }
+        eng.makeMove(m);
+      }
+      if (!ok) {
+        continue;
+      }
+      const candidateFen = normalizePuzzleStartFen(eng.toFen());
+      const verified = verifyAndNormalizePuzzleLine(candidateFen, puz.solution);
+      if (verified) {
+        startFen = candidateFen;
+        normalizedSolution = verified;
+        break;
+      }
+    }
+  }
+
+  if (!normalizedSolution || startFen.length === 0) {
     return undefined;
   }
 
-  const startFen = matchedEngine.toFen();
-  const playerColor = matchedEngine.getTurn();
-
-  // 校验整条 solutionUci 在本地引擎中完全合法
-  const verifyEngine = new ChessEngine();
-  verifyEngine.loadFen(startFen);
-  for (const uci of puz.solution) {
-    if (typeof uci !== 'string' || uci.trim().length < 4) {
-      return undefined;
-    }
-    const stepMove = verifyEngine.findLegalMoveByUci(uci);
-    if (!stepMove) {
-      return undefined;
-    }
-    verifyEngine.makeMove(stepMove);
-  }
+  const startEngine = new ChessEngine();
+  startEngine.loadFen(startFen);
+  const playerColor = startEngine.getTurn();
 
   const rating = puz.rating ?? 1500;
   const difficulty = rating < 1300 ? 1 : (rating < 1750 ? 2 : 3);
@@ -192,7 +239,7 @@ export function parseLichessApiPayload(
     rating: rating,
     playerColor: playerColor,
     fen: startFen,
-    solutionUci: puz.solution.slice(),
+    solutionUci: normalizedSolution,
     hintText: translated[2],
     isLichessOnline: true,
     lichessId: puz.id
@@ -208,15 +255,31 @@ function isValidCachedPuzzle(item: ChessPuzzle | undefined): boolean {
   if (!item) {
     return false;
   }
-  return (
-    typeof item.id === 'string' &&
-    item.id.length > 0 &&
-    typeof item.fen === 'string' &&
-    item.fen.length >= 10 &&
-    (item.playerColor === 'w' || item.playerColor === 'b') &&
-    Array.isArray(item.solutionUci) &&
-    item.solutionUci.length > 0
-  );
+  if (
+    typeof item.id !== 'string' ||
+    item.id.length === 0 ||
+    typeof item.fen !== 'string' ||
+    item.fen.length < 10 ||
+    (item.playerColor !== 'w' && item.playerColor !== 'b') ||
+    !Array.isArray(item.solutionUci) ||
+    item.solutionUci.length === 0
+  ) {
+    return false;
+  }
+  const normalizedFen = normalizePuzzleStartFen(item.fen);
+  const verified = verifyAndNormalizePuzzleLine(normalizedFen, item.solutionUci);
+  if (!verified) {
+    return false;
+  }
+  const eng = new ChessEngine();
+  eng.loadFen(normalizedFen);
+  if (eng.getTurn() !== item.playerColor) {
+    return false;
+  }
+  // 原地规范化旧缓存中的 halfMoveClock 与 solutionUci，避免残留旧脏数据
+  item.fen = normalizedFen;
+  item.solutionUci = verified;
+  return true;
 }
 
 class LichessPuzzleService {

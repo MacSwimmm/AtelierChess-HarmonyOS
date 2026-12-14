@@ -58,7 +58,7 @@ import {
   runFullGameAnalysis
 } from '../engine/GameAnalysisService';
 import { detectOpening, OpeningInfo } from '../engine/OpeningBook';
-import { stockfishService } from '../engine/StockfishService';
+import { EngineAnalysisResult, stockfishService } from '../engine/StockfishService';
 import {
   AtelierMetrics,
   AtelierThemeColors,
@@ -478,7 +478,7 @@ struct Index {
     this.hintSearchToken++;
     this.isHintLoading = false;
     this.hintMove = undefined;
-    if (!this.isAiThinking && !this.isAnalyzingGame) {
+    if (!this.isAiThinking && !this.isAnalyzingGame && !this.isPuzzleBusy) {
       stockfishService.stopSearch();
     }
   }
@@ -1132,7 +1132,7 @@ struct Index {
     this.puzzleSearchToken++;
     const startMat = this.engine.getMaterialSummary();
     this.puzzleStartMaterialBalance = puzzle.playerColor === 'w' ? startMat.whiteAdvantage : -startMat.whiteAdvantage;
-    this.puzzleFeedbackText = this.puzzleStrictBestMove
+    this.puzzleFeedbackText = appSettingsService.getPuzzleStrictBestMove()
       ? `${puzzle.themeTag} · 仅最优解`
       : `${puzzle.themeTag} · 自由破局`;
     this.puzzleFeedbackIsError = false;
@@ -2390,10 +2390,11 @@ struct Index {
 
   private executePlayerMove(move: ChessMove): void {
     const movedColor = move.piece.color;
-    // 残局模式下在落子前解析参考最优解 SAN，供自由破局开启提示时温和展示
+    // 残局模式下在落子前记录原局面与参考最优解 SAN，供「仅最优解」等效核验与「自由破局」温和提示
     let expectedBestSan = '';
+    const fenBeforePlayer = this.gameMode === 'puzzle' ? this.engine.toFen() : '';
     if (this.gameMode === 'puzzle' && !this.puzzleDiverged) {
-      const expectedUci = this.getCurrentPuzzle().solutionUci[this.puzzleStep] ?? '';
+      const expectedUci = (this.getCurrentPuzzle().solutionUci[this.puzzleStep] ?? '').trim().toLowerCase();
       if (expectedUci.length >= 4) {
         expectedBestSan = this.previewSanForUci(expectedUci);
       }
@@ -2415,7 +2416,7 @@ struct Index {
     this.syncFromEngine();
 
     if (this.gameMode === 'puzzle') {
-      this.handlePuzzleMoveResult(record.uci, expectedBestSan);
+      this.handlePuzzleMoveResult(record.uci, expectedBestSan, fenBeforePlayer);
       return;
     }
 
@@ -2473,93 +2474,106 @@ struct Index {
     }, 560);
   }
 
-  private handlePuzzleMoveResult(playedUci: string, expectedBestSan: string): void {
-    const puzzle = this.getCurrentPuzzle();
-    const expectedUci = !this.puzzleDiverged ? (puzzle.solutionUci[this.puzzleStep] ?? '') : '';
-    const isDirectMate = this.engine.getGameStatus() === 'checkmate';
-    this.puzzlePlayerMovesCount++;
+  private getPromotionPieceLabel(kind: PieceKind): string {
+    if (kind === 'r') {
+      return '车';
+    }
+    if (kind === 'b') {
+      return '象';
+    }
+    if (kind === 'n') {
+      return '马';
+    }
+    return '后';
+  }
 
-    // 1. 无论是否按标准剧本，只要一步将杀对手即立刻通关
-    if (isDirectMate) {
-      this.completePuzzleSolved(
-        puzzle,
-        this.puzzleDiverged ? '✦ 自由绝杀通关！精彩变招' : '✦ 绝杀通关！精妙战术'
-      );
+  private syncPuzzleProgressWithHistory(puzzle: ChessPuzzle): void {
+    const uciHist = this.engine.getUciHistory();
+    let matchesPrefix = uciHist.length <= puzzle.solutionUci.length;
+    if (matchesPrefix) {
+      for (let i = 0; i < uciHist.length; i++) {
+        if (uciHist[i].trim().toLowerCase() !== puzzle.solutionUci[i].trim().toLowerCase()) {
+          matchesPrefix = false;
+          break;
+        }
+      }
+    }
+    this.puzzleDiverged = !matchesPrefix;
+    this.puzzleStep = matchesPrefix ? uciHist.length : 0;
+    this.puzzlePlayerMovesCount = Math.ceil(uciHist.length / 2);
+  }
+
+  /**
+   * 离开棋盘打开选题列表前安全结算挂起的残局定时器/引擎评估，彻底避免返回后 isPuzzleBusy 或对手轮次锁死棋盘
+   */
+  private settlePendingPuzzleTransition(): void {
+    this.clearPuzzleTimer();
+    this.puzzleSearchToken++;
+    if (this.gameMode !== 'puzzle' || !this.isPuzzleBusy) {
       return;
     }
-
-    // 2. 仍在标准解主线且命中标准最优解
-    if (!this.puzzleDiverged && playedUci === expectedUci) {
-      this.puzzleStep++;
+    this.isPuzzleBusy = false;
+    const puzzle = this.getCurrentPuzzle();
+    if (!this.puzzleSolvedCurrent && this.engine.getTurn() !== puzzle.playerColor && this.engine.canUndo()) {
+      this.engine.undoMove();
+      this.syncPuzzleProgressWithHistory(puzzle);
+      this.moveAnimSeq = 0;
       this.puzzleFeedbackIsError = false;
-      if (this.puzzleStep >= puzzle.solutionUci.length) {
-        this.completePuzzleSolved(puzzle, '✦ 战术破解！精准制胜');
+      this.puzzleFeedbackText = this.puzzleDiverged
+        ? '已恢复至你的回合 · 继续自由破局'
+        : (appSettingsService.getPuzzleStrictBestMove()
+          ? `${puzzle.themeTag} · 仅最优解`
+          : `${puzzle.themeTag} · 自由破局`);
+      this.syncFromEngine();
+    }
+  }
+
+  private scheduleStrictPuzzleRollback(
+    token: number,
+    fenAfterPlayer: string,
+    hintEnabled: boolean,
+    delayMs: number = 520
+  ): void {
+    this.puzzleFeedbackIsError = true;
+    this.puzzleFeedbackText = hintEnabled
+      ? '✕ 并非最优解，已撤回（可点提示或切自由解）'
+      : '✕ 并非最优解，已撤回请再试';
+    this.isPuzzleBusy = true;
+    this.clearPuzzleTimer();
+    this.puzzleTimer = setTimeout(() => {
+      this.puzzleTimer = -1;
+      if (
+        token !== this.puzzleSearchToken ||
+        this.currentScreen !== 'game' ||
+        this.gameMode !== 'puzzle' ||
+        this.engine.toFen() !== fenAfterPlayer
+      ) {
         return;
       }
-
-      // 多步残局：自动播放对手标准应着
-      this.puzzleFeedbackText = '✦ 妙手！对手被迫应着…';
-      this.isPuzzleBusy = true;
-      const replyUci = puzzle.solutionUci[this.puzzleStep];
-      this.clearPuzzleTimer();
-      this.puzzleTimer = setTimeout(() => {
-        this.isPuzzleBusy = false;
-        const replyMove = this.engine.findLegalMoveByUci(replyUci) ?? this.engine.pickHeuristicFallbackMove();
-        if (replyMove) {
-          this.engine.makeMove(replyMove);
-          this.puzzleStep++;
-          this.moveAnimSeq++;
-          this.syncFromEngine();
-          this.puzzleFeedbackText = '继续找出最佳续着！';
-        } else {
-          this.syncFromEngine();
-        }
-      }, 520);
-      return;
-    }
-
-    // 3. 仍在主线且开启「仅最优解」严格模式时：提示并撤回重试（已走入自由分支后绝不锁死）
-    if (!this.puzzleDiverged && this.puzzleStrictBestMove) {
-      this.puzzleFeedbackIsError = true;
-      this.puzzleFeedbackText = this.puzzleHintEnabled
-        ? '✕ 并非标准最优解，已撤回（可点提示或切自由破局）'
-        : '✕ 并非标准最优解，已撤回请再试';
-      this.isPuzzleBusy = true;
-      this.clearPuzzleTimer();
-      this.puzzleTimer = setTimeout(() => {
-        this.isPuzzleBusy = false;
+      this.isPuzzleBusy = false;
+      if (this.engine.canUndo()) {
         this.engine.undoMove();
-        if (this.puzzlePlayerMovesCount > 0) {
-          this.puzzlePlayerMovesCount--;
-        }
-        this.moveAnimSeq = 0;
-        this.syncFromEngine();
-      }, 540);
-      return;
-    }
+      }
+      this.syncPuzzleProgressWithHistory(this.getCurrentPuzzle());
+      this.moveAnimSeq = 0;
+      this.syncFromEngine();
+    }, delayMs);
+  }
 
-    // 4. 默认「自由破局」模式：接受任意合法着法，绝不强制撤回，由 Stockfish 引擎实时接招
-    if (this.engine.isGameOver()) {
-      this.puzzleDiverged = true;
-      this.puzzleFeedbackIsError = true;
-      this.puzzleFeedbackText = '局面成和未能制胜 · 可点「悔棋」或「重试」';
-      return;
-    }
-
-    const justDiverged = !this.puzzleDiverged;
-    this.puzzleDiverged = true;
-    this.puzzleFeedbackIsError = false;
-    this.isPuzzleBusy = true;
-    this.puzzleFeedbackText = (justDiverged && this.puzzleHintEnabled && expectedBestSan.length > 0)
-      ? `自由破局继续（参考最优 ${expectedBestSan}）· 对手思考中…`
-      : '自由破局 · 对手思考应着中…';
-
-    const token = ++this.puzzleSearchToken;
-    const fenAfterPlayer = this.engine.toFen();
+  private continuePuzzleWithStockfishReply(
+    puzzle: ChessPuzzle,
+    token: number,
+    fenAfterPlayer: string,
+    preEvalRes: EngineAnalysisResult | undefined,
+    justDiverged: boolean,
+    expectedBestSan: string,
+    isStrictEquivalent: boolean
+  ): void {
     const isMatePuzzle = puzzle.category === 'mate' || puzzle.themeTag.includes('杀');
     const requiredPlayerMoves = Math.max(1, Math.ceil(puzzle.solutionUci.length / 2));
+    const hintEnabled = appSettingsService.getPuzzleHintEnabled();
 
-    stockfishService.evaluatePositionQuick(fenAfterPlayer, 11, 240).then((res) => {
+    const applyEvalAndReply = (res: EngineAnalysisResult): void => {
       if (
         token !== this.puzzleSearchToken ||
         this.currentScreen !== 'game' ||
@@ -2575,14 +2589,17 @@ struct Index {
       const currentMat = puzzle.playerColor === 'w' ? mat.whiteAdvantage : -mat.whiteAdvantage;
       const matGain = currentMat - this.puzzleStartMaterialBalance;
 
-      // 非杀棋战术题：自由变招已走出同等步数且确立决定性胜势（>= +4.2 兵，或净赚 >= 3 分且 >= +2.8 兵）即通关
+      // 非杀棋战术题：走出同等步数且确立决定性胜势（>= +4.2 兵，或净赚 >= 3 分且 >= +2.8 兵）即通关
       if (
         !isMatePuzzle &&
         res.ok &&
         this.puzzlePlayerMovesCount >= requiredPlayerMoves &&
         (playerEvalCp >= 420 || (matGain >= 3 && playerEvalCp >= 280))
       ) {
-        this.completePuzzleSolved(puzzle, '✦ 自由破局通关！已确立制胜优势');
+        this.completePuzzleSolved(
+          puzzle,
+          isStrictEquivalent ? '✦ 等效最优通关！精准制胜' : '✦ 自由破局通关！已确立制胜优势'
+        );
         return;
       }
 
@@ -2598,6 +2615,7 @@ struct Index {
 
       this.clearPuzzleTimer();
       this.puzzleTimer = setTimeout(() => {
+        this.puzzleTimer = -1;
         if (
           token !== this.puzzleSearchToken ||
           this.currentScreen !== 'game' ||
@@ -2616,6 +2634,11 @@ struct Index {
           this.puzzleFeedbackText = this.engine.getGameStatus() === 'checkmate'
             ? '被对手反杀 · 点「悔棋」调整或「重试」'
             : '局面成和 · 点「悔棋」调整或「重试」';
+        } else if (isStrictEquivalent) {
+          this.puzzleFeedbackIsError = false;
+          this.puzzleFeedbackText = isMatePuzzle
+            ? '✦ 等效最优绝杀！继续完成将杀'
+            : '✦ 等效最优着！继续锁定胜局';
         } else if (res.ok && playerEvalCp >= 260) {
           this.puzzleFeedbackIsError = false;
           this.puzzleFeedbackText = isMatePuzzle
@@ -2623,16 +2646,25 @@ struct Index {
             : '自由破局 · 胜势在握，继续扩大战果！';
         } else if (res.ok && playerEvalCp <= -150) {
           this.puzzleFeedbackIsError = true;
-          this.puzzleFeedbackText = this.puzzleHintEnabled
+          this.puzzleFeedbackText = hintEnabled
             ? '局势偏劣 · 可点「悔棋」重选或点「提示」'
             : '局势偏劣 · 可点「悔棋」调整着法';
         } else {
           this.puzzleFeedbackIsError = false;
-          this.puzzleFeedbackText = (justDiverged && this.puzzleHintEnabled && expectedBestSan.length > 0)
+          this.puzzleFeedbackText = (justDiverged && hintEnabled && expectedBestSan.length > 0)
             ? `自由破局继续（上步参考最优 ${expectedBestSan}）`
             : '自由破局 · 轮到你继续行棋';
         }
       }, 260);
+    };
+
+    if (preEvalRes !== undefined) {
+      applyEvalAndReply(preEvalRes);
+      return;
+    }
+
+    stockfishService.evaluatePositionQuick(fenAfterPlayer, 11, 240).then((res) => {
+      applyEvalAndReply(res);
     }).catch(() => {
       if (
         token !== this.puzzleSearchToken ||
@@ -2649,11 +2681,238 @@ struct Index {
         this.engine.makeMove(fallbackReply);
         this.moveAnimSeq++;
         this.syncFromEngine();
-        this.puzzleFeedbackText = '自由破局 · 轮到你继续行棋';
+        this.puzzleFeedbackText = isStrictEquivalent ? '✦ 等效最优着！请继续行棋' : '自由破局 · 轮到你继续行棋';
       } else {
         this.syncFromEngine();
       }
     });
+  }
+
+  private handlePuzzleMoveResult(playedUci: string, expectedBestSan: string, fenBeforePlayer: string): void {
+    const puzzle = this.getCurrentPuzzle();
+    const normPlayedUci = playedUci.trim().toLowerCase();
+    const expectedUci = !this.puzzleDiverged
+      ? (puzzle.solutionUci[this.puzzleStep] ?? '').trim().toLowerCase()
+      : '';
+    const isDirectMate = this.engine.getGameStatus() === 'checkmate';
+    this.puzzlePlayerMovesCount++;
+
+    // 1. 无论是否按标准剧本，只要一步将杀对手即立刻通关
+    if (isDirectMate) {
+      this.completePuzzleSolved(
+        puzzle,
+        this.puzzleDiverged ? '✦ 自由绝杀通关！精彩变招' : '✦ 绝杀通关！精妙战术'
+      );
+      return;
+    }
+
+    // 2. 仍在标准解主线且命中标准最优解
+    if (!this.puzzleDiverged && expectedUci.length >= 4 && normPlayedUci === expectedUci) {
+      this.puzzleStep++;
+      this.puzzleFeedbackIsError = false;
+      if (this.puzzleStep >= puzzle.solutionUci.length) {
+        this.completePuzzleSolved(puzzle, '✦ 战术破解！精准制胜');
+        return;
+      }
+
+      // 多步残局：自动播放对手标准应着（带 token / 局面守卫，避免异步错位与失步死锁）
+      this.puzzleFeedbackText = '✦ 妙手！对手被迫应着…';
+      this.isPuzzleBusy = true;
+      const replyUci = (puzzle.solutionUci[this.puzzleStep] ?? '').trim().toLowerCase();
+      const token = ++this.puzzleSearchToken;
+      const fenAfterPlayer = this.engine.toFen();
+      this.clearPuzzleTimer();
+      this.puzzleTimer = setTimeout(() => {
+        this.puzzleTimer = -1;
+        if (
+          token !== this.puzzleSearchToken ||
+          this.currentScreen !== 'game' ||
+          this.gameMode !== 'puzzle' ||
+          this.engine.toFen() !== fenAfterPlayer
+        ) {
+          return;
+        }
+        this.isPuzzleBusy = false;
+        const scriptedReply = replyUci.length >= 4 ? this.engine.findLegalMoveByUci(replyUci) : undefined;
+        if (scriptedReply) {
+          this.engine.makeMove(scriptedReply);
+          this.puzzleStep++;
+          this.moveAnimSeq++;
+          this.syncFromEngine();
+          if (this.puzzleStep >= puzzle.solutionUci.length) {
+            this.completePuzzleSolved(puzzle, '✦ 战术破解！精准制胜');
+          } else if (this.engine.isGameOver()) {
+            this.puzzleFeedbackIsError = true;
+            this.puzzleFeedbackText = '局面终结 · 可点「悔棋」或「重试」';
+          } else {
+            this.puzzleFeedbackText = '继续找出最佳续着！';
+          }
+          return;
+        }
+
+        // 防御性兜底：若脚本应着异常缺失，则切入自由分支避免与后续 solutionUci 失步死锁
+        const fallbackReply = this.engine.pickHeuristicFallbackMove();
+        if (fallbackReply) {
+          this.puzzleDiverged = true;
+          this.engine.makeMove(fallbackReply);
+          this.moveAnimSeq++;
+          this.syncFromEngine();
+          this.puzzleFeedbackText = '继续找出最佳续着！';
+        } else {
+          this.syncFromEngine();
+        }
+      }, 520);
+      return;
+    }
+
+    // 3. 仍在主线且开启「仅最优解」严格模式时：先核验是否为等效最优解（强制多步杀 / Stockfish 等效最优），
+    //    确认真正走偏后再撤回重试，彻底解决「按等效最优步骤也下不了」的痛点
+    const isStrictMode = appSettingsService.getPuzzleStrictBestMove();
+    const hintEnabled = appSettingsService.getPuzzleHintEnabled();
+    if (!this.puzzleDiverged && isStrictMode) {
+      const token = ++this.puzzleSearchToken;
+      const fenAfterPlayer = this.engine.toFen();
+      if (this.engine.isGameOver()) {
+        this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 520);
+        return;
+      }
+
+      const remainingPlies = Math.max(1, puzzle.solutionUci.length - this.puzzleStep);
+      const remainingPlayerMoves = Math.ceil(remainingPlies / 2);
+      const isFastForcedMate =
+        (remainingPlayerMoves >= 2 && this.engine.isOpponentForcedMatedIn(1)) ||
+        (remainingPlayerMoves >= 3 && this.engine.isOpponentForcedMatedIn(2));
+
+      if (isFastForcedMate) {
+        this.puzzleDiverged = true;
+        this.puzzleFeedbackIsError = false;
+        this.isPuzzleBusy = true;
+        this.puzzleFeedbackText = '✦ 等效最优绝杀！对手被迫应着…';
+        this.continuePuzzleWithStockfishReply(puzzle, token, fenAfterPlayer, undefined, true, expectedBestSan, true);
+        return;
+      }
+
+      // 调用 Stockfish 快速核验是否为等效最优着法（如强杀变招或与标准答案差距 <= 35cp 且保持 >= +3.0 胜势）
+      const isMatePuzzle = puzzle.category === 'mate' || puzzle.themeTag.includes('杀');
+      const playerSign = puzzle.playerColor === 'w' ? 1 : -1;
+      let fenAfterExpected = '';
+      if (fenBeforePlayer.length > 0 && expectedUci.length >= 4) {
+        const probe = new ChessEngine();
+        probe.loadFen(fenBeforePlayer);
+        const expMove = probe.findLegalMoveByUci(expectedUci);
+        if (expMove) {
+          probe.makeMove(expMove);
+          fenAfterExpected = probe.toFen();
+        }
+      }
+
+      this.isPuzzleBusy = true;
+      this.puzzleFeedbackIsError = false;
+      this.puzzleFeedbackText = '正在核验是否为等效最优解…';
+
+      stockfishService.evaluatePositionQuick(fenAfterPlayer, 11, 150).then((resPlayed) => {
+        if (
+          token !== this.puzzleSearchToken ||
+          this.currentScreen !== 'game' ||
+          this.gameMode !== 'puzzle' ||
+          this.engine.toFen() !== fenAfterPlayer
+        ) {
+          return;
+        }
+        if (!resPlayed.ok) {
+          this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 460);
+          return;
+        }
+        const evalPlayed = resPlayed.evalWhiteCp * playerSign;
+        // 若引擎确认玩家着法已构成强制杀棋，直接认可为等效最优
+        if (evalPlayed >= 9500) {
+          this.puzzleDiverged = true;
+          this.puzzleFeedbackIsError = false;
+          this.puzzleFeedbackText = '✦ 等效最优绝杀！对手被迫应着…';
+          this.continuePuzzleWithStockfishReply(puzzle, token, fenAfterPlayer, resPlayed, true, expectedBestSan, true);
+          return;
+        }
+        // 非杀棋战术题：若与标准答案评估几乎持平且保持决定性胜势，认可为等效最优
+        if (!isMatePuzzle && evalPlayed >= 300 && fenAfterExpected.length > 0) {
+          stockfishService.evaluatePositionQuick(fenAfterExpected, 11, 130).then((resExpected) => {
+            if (
+              token !== this.puzzleSearchToken ||
+              this.currentScreen !== 'game' ||
+              this.gameMode !== 'puzzle' ||
+              this.engine.toFen() !== fenAfterPlayer
+            ) {
+              return;
+            }
+            const evalExpected = resExpected.ok ? resExpected.evalWhiteCp * playerSign : 9999;
+            if (resExpected.ok && evalExpected < 9500 && evalPlayed >= evalExpected - 35) {
+              this.puzzleDiverged = true;
+              this.puzzleFeedbackIsError = false;
+              this.puzzleFeedbackText = '✦ 等效最优着！对手应着中…';
+              this.continuePuzzleWithStockfishReply(
+                puzzle,
+                token,
+                fenAfterPlayer,
+                resPlayed,
+                true,
+                expectedBestSan,
+                true
+              );
+            } else {
+              this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 420);
+            }
+          }).catch(() => {
+            if (
+              token === this.puzzleSearchToken &&
+              this.currentScreen === 'game' &&
+              this.gameMode === 'puzzle' &&
+              this.engine.toFen() === fenAfterPlayer
+            ) {
+              this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 420);
+            }
+          });
+          return;
+        }
+        this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 440);
+      }).catch(() => {
+        if (
+          token === this.puzzleSearchToken &&
+          this.currentScreen === 'game' &&
+          this.gameMode === 'puzzle' &&
+          this.engine.toFen() === fenAfterPlayer
+        ) {
+          this.scheduleStrictPuzzleRollback(token, fenAfterPlayer, hintEnabled, 440);
+        }
+      });
+      return;
+    }
+
+    // 4. 默认「自由破局」模式（或已进入等效最优分支）：接受任意合法着法，由 Stockfish 实时接招
+    if (this.engine.isGameOver()) {
+      this.puzzleDiverged = true;
+      this.puzzleFeedbackIsError = true;
+      this.puzzleFeedbackText = '局面成和未能制胜 · 可点「悔棋」或「重试」';
+      return;
+    }
+
+    const justDiverged = !this.puzzleDiverged;
+    this.puzzleDiverged = true;
+    this.puzzleFeedbackIsError = false;
+    this.isPuzzleBusy = true;
+    this.puzzleFeedbackText = (justDiverged && hintEnabled && expectedBestSan.length > 0)
+      ? `自由破局继续（参考最优 ${expectedBestSan}）· 对手思考中…`
+      : '自由破局 · 对手思考应着中…';
+
+    const token = ++this.puzzleSearchToken;
+    const fenAfterPlayer = this.engine.toFen();
+    this.continuePuzzleWithStockfishReply(
+      puzzle,
+      token,
+      fenAfterPlayer,
+      undefined,
+      justDiverged,
+      expectedBestSan,
+      false
+    );
   }
 
   private handlePuzzleUndo(): void {
@@ -2683,43 +2942,38 @@ struct Index {
       this.engine.undoMove();
     }
 
-    const uciHist = this.engine.getUciHistory();
-    let matchesPrefix = uciHist.length <= puzzle.solutionUci.length;
-    if (matchesPrefix) {
-      for (let i = 0; i < uciHist.length; i++) {
-        if (uciHist[i] !== puzzle.solutionUci[i]) {
-          matchesPrefix = false;
-          break;
-        }
-      }
-    }
-    this.puzzleDiverged = !matchesPrefix;
-    this.puzzleStep = matchesPrefix ? uciHist.length : 0;
-    this.puzzlePlayerMovesCount = Math.ceil(uciHist.length / 2);
+    this.syncPuzzleProgressWithHistory(puzzle);
     this.puzzleFeedbackIsError = false;
     this.puzzleFeedbackText = this.puzzleDiverged
       ? '已悔棋 · 继续自由破局'
-      : (this.puzzleStrictBestMove ? `${puzzle.themeTag} · 仅最优解` : `${puzzle.themeTag} · 自由破局`);
+      : (appSettingsService.getPuzzleStrictBestMove()
+        ? `${puzzle.themeTag} · 仅最优解`
+        : `${puzzle.themeTag} · 自由破局`);
     this.syncFromEngine();
   }
 
   private requestPuzzleHint(): void {
-    if (!this.puzzleHintEnabled) {
+    if (!appSettingsService.getPuzzleHintEnabled()) {
       this.showStripNotice('已关闭最优解法提示，点右上 ✦ 可随时开启', 2600, false);
       return;
     }
-    if (this.puzzleSolvedCurrent || this.isPuzzleBusy) {
+    if (this.puzzleSolvedCurrent || this.isPuzzleBusy || this.pendingPromotionMoves.length > 0) {
       return;
     }
+    this.clearStripNotice();
     const puzzle = this.getCurrentPuzzle();
     if (!this.puzzleDiverged) {
-      const expected = puzzle.solutionUci[this.puzzleStep];
-      if (expected) {
+      const expected = (puzzle.solutionUci[this.puzzleStep] ?? '').trim().toLowerCase();
+      if (expected.length >= 4) {
         const move = this.engine.findLegalMoveByUci(expected);
         if (move) {
           this.hintMove = move;
           this.puzzleFeedbackIsError = false;
-          this.puzzleFeedbackText = puzzle.hintText;
+          const san = this.previewSanForUci(expected);
+          const promoTip = move.promotion ? `（升变为${this.getPromotionPieceLabel(move.promotion)}）` : '';
+          this.puzzleFeedbackText = san.length > 0
+            ? `✦ 推荐 ${san}${promoTip} · ${puzzle.hintText}`
+            : puzzle.hintText;
           this.boardVersion++;
           return;
         }
@@ -3394,7 +3648,7 @@ struct Index {
     } else if (actionId === 'puzzle_hint') {
       this.requestPuzzleHint();
     } else if (actionId === 'puzzles') {
-      this.clearPuzzleTimer();
+      this.settlePendingPuzzleTransition();
       this.showPuzzleBrowser = true;
     } else if (actionId === 'next_puzzle') {
       this.startPuzzle(this.currentPuzzleIdx + 1);
@@ -4793,13 +5047,19 @@ struct Index {
         .onClick(() => {
           if (this.gameMode === 'puzzle' && this.replayPly < 0) {
             feedbackService.tap();
-            const nextStrict = !this.puzzleStrictBestMove;
+            const nextStrict = !appSettingsService.getPuzzleStrictBestMove();
             appSettingsService.setPuzzleStrictBestMove(nextStrict);
+            if (!this.puzzleDiverged && !this.puzzleSolvedCurrent && !this.isPuzzleBusy && this.moveHistory.length === 0) {
+              this.puzzleFeedbackIsError = false;
+              this.puzzleFeedbackText = nextStrict
+                ? `${this.getCurrentPuzzle().themeTag} · 仅最优解`
+                : `${this.getCurrentPuzzle().themeTag} · 自由破局`;
+            }
             this.showStripNotice(
               nextStrict
                 ? (this.puzzleDiverged
                   ? '已切「仅最优解」· 点「重试」回到主线生效'
-                  : '已切「仅最优解」· 仅接受标准答案，走偏将撤回')
+                  : '已切「仅最优解」· 仅接受标准与等效最优解，走偏将撤回')
                 : '已切「自由破局」· 任意合理走法均可继续由引擎应战',
               3200,
               true

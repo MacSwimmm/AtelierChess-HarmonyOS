@@ -455,27 +455,6 @@ export struct ChessBoardCanvas {
             this.onPropsChanged();
           }
         })
-        .onClick((event: ClickEvent) => {
-          const cellSize = this.getCellSize();
-          if (cellSize <= 0 || !Number.isFinite(cellSize)) {
-            return;
-          }
-          const visualCol = Math.floor(event.x / cellSize);
-          const visualRow = Math.floor(event.y / cellSize);
-          if (
-            !Number.isFinite(visualCol) ||
-            !Number.isFinite(visualRow) ||
-            visualCol < 0 ||
-            visualCol > 7 ||
-            visualRow < 0 ||
-            visualRow > 7
-          ) {
-            return;
-          }
-          const boardRow = this.boardFlipped ? 7 - visualRow : visualRow;
-          const boardCol = this.boardFlipped ? 7 - visualCol : visualCol;
-          this.onSquareTap(boardRow, boardCol);
-        })
 
       // 2. 落盘「跃金星漪」主色光环 + 次级流金光环 + 6 向碎金微光迸散（纯 GPU 合成）
       Stack({ alignContent: Alignment.Center }) {
@@ -546,6 +525,7 @@ export struct ChessBoardCanvas {
         .translate({ x: this.capX, y: this.capY })
         .scale({ x: this.capScale, y: this.capScale })
         .opacity(this.capVisible ? this.capOpacity : 0)
+        .enabled(false)
         .hitTestBehavior(HitTestMode.None)
         .onReady(() => {
           this.isCapReady = true;
@@ -557,6 +537,7 @@ export struct ChessBoardCanvas {
         .height(this.getCellSize())
         .translate({ x: this.rookX, y: this.rookY })
         .opacity(this.rookVisible ? 1 : 0)
+        .enabled(false)
         .hitTestBehavior(HitTestMode.None)
         .onReady(() => {
           this.isRookReady = true;
@@ -569,6 +550,7 @@ export struct ChessBoardCanvas {
         .translate({ x: this.flyX, y: this.flyY })
         .scale({ x: this.flyScale, y: this.flyScale })
         .opacity(this.flyVisible ? 1 : 0)
+        .enabled(false)
         .hitTestBehavior(HitTestMode.None)
         .onReady(() => {
           this.isFlyReady = true;
@@ -593,7 +575,35 @@ export struct ChessBoardCanvas {
         x: this.rimSheenSweep ? '155%' : '-45%',
         y: 0.6
       })
+      .enabled(false)
       .hitTestBehavior(HitTestMode.None)
+
+      // 7. 顶层全盘透明触控接收层（始终高于所有动画/特效 Canvas，彻底杜绝 HarmonyOS 上动画残余层拦截落子/吃子点击）
+      Column()
+        .width(this.boardSize)
+        .height(this.boardSize)
+        .backgroundColor(Color.Transparent)
+        .onClick((event: ClickEvent) => {
+          const cellSize = this.getCellSize();
+          if (cellSize <= 0 || !Number.isFinite(cellSize)) {
+            return;
+          }
+          const visualCol = Math.floor(event.x / cellSize);
+          const visualRow = Math.floor(event.y / cellSize);
+          if (
+            !Number.isFinite(visualCol) ||
+            !Number.isFinite(visualRow) ||
+            visualCol < 0 ||
+            visualCol > 7 ||
+            visualRow < 0 ||
+            visualRow > 7
+          ) {
+            return;
+          }
+          const boardRow = this.boardFlipped ? 7 - visualRow : visualRow;
+          const boardCol = this.boardFlipped ? 7 - visualCol : visualCol;
+          this.onSquareTap(boardRow, boardCol);
+        })
     }
     .width(this.boardSize)
     .height(this.boardSize)

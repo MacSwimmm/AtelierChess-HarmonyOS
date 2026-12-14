@@ -81,16 +81,16 @@ export function formatAccountKitError(code: number, fallbackMsg?: string): strin
     case 1001502001:
       return '本机尚未登录华为账号，请先在系统「设置」登录华为账号，或先使用游客模式体验';
     case 1001500001:
-      return '当前签名的证书指纹尚未在华为 AGC 后台登记（请在 AGC 录入调试/发布证书 SHA-256 指纹，或先用游客模式）';
+      return '当前安装包的签名暂未完成华为账号服务校验，可先使用游客模式体验';
     case 1001502002:
     case 1001502014:
-      return '当前应用尚未在华为 AGC 后台开通华为账号登录服务（可先使用游客模式直接联机）';
+      return '华为账号登录服务暂未开通，可先使用游客模式直接联机';
     case 1001502003:
-      return '华为账号配置参数无效（请检查 entry/src/main/module.json5 的 client_id 是否已填入 AGC 的 Client ID，或先用游客模式）';
+      return '华为账号登录服务暂未就绪，可先使用游客模式直接联机';
     case 1001502005:
       return '华为账号服务网络连接异常，请检查网络后重试';
     case 1001502009:
-      return '华为账号服务内部异常（请检查 AGC 应用配置与 client_id，稍后重试或先用游客模式）';
+      return '华为账号服务暂时繁忙，请稍后重试或先使用游客模式';
     case 1001500002:
       return '登录请求正在处理中，请稍候';
     case 1001500003:
@@ -293,7 +293,7 @@ class AccountService {
         provider: 'none',
         userId: '',
         shortTag: '',
-        errorMessage: '未在 module.json5 配置华为 AGC 的 client_id（请在 AGC 创建应用、开通 Account Kit 并填入 Client ID 与证书指纹，或先使用游客模式直接联机）',
+        errorMessage: '华为账号登录服务暂未就绪，可先使用游客模式直接联机',
         errorCode: 1001502003
       };
     }

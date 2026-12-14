@@ -174,7 +174,7 @@ class OnlineChessService {
         ok: false,
         rttMs: 0,
         runtime: '',
-        message: '服务器地址格式无效，请输入 https://xxx.workers.dev 或 IP:端口'
+        message: '服务器地址格式无效，请输入 https://域名 或 IP:端口'
       };
     }
 

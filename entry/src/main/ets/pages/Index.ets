@@ -1673,7 +1673,7 @@ struct Index {
     if (!normalized) {
       this.onlineServerStatusOk = false;
       this.onlineServerStatusText = '';
-      this.onlineErrorText = '服务器地址格式无效，请输入 https://xxx.workers.dev 或 IP:端口';
+      this.onlineErrorText = '服务器地址格式无效，请输入 https://域名 或 IP:端口';
       return;
     }
     this.onlineErrorText = '';

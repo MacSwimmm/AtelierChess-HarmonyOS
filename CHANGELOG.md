@@ -2,36 +2,28 @@
 
 本文档记录 **Atelier Chess · 格弈**（HarmonyOS NEXT / API 26）的所有重要变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 
-## [1.2.0] - 2026-12-13
+## [0.8.0] - 2026-12-14（公测里程碑）
 
 ### 新增（Added）
+- **Apple 风格极简纯白手写开屏动画**：
+  - 重制 `LaunchSplashOverlay`，在纯白极简画布上以 4.2s 柔和笔迹书写 `Atelier Chess` 并定格 1.0s 后丝绒揭幕进入主页；冷启动延迟挂载主舞台并锁定纯白窗口底色，彻底消除系统图标闪现与首帧底色透视。
 - **华为账号登录（Account Kit，免短信验证码）**：
-  - 新增 `AccountService.ets`，原生集成 `@kit.AccountKit`（`HuaweiIDProvider` + `LoginWithHuaweiIDRequest`，含 CSRF `state` 校验、`nonce` 防重放与 `PS256`），个人开发者免费可用、零短信费用；同步内置「游客试玩」无缝兜底与全部常见错误码中文提示。
+  - 新增 `AccountService.ets`，原生集成 `@kit.AccountKit`（`HuaweiIDProvider` + `LoginWithHuaweiIDRequest`，含设备能力检查、`client_id` 前置校验、防重复拉起并发锁、CSRF `state` 校验、`nonce` 防重放、`PS256` 及 `getHuaweiIDState` 系统账号状态离线校验），个人开发者免费可用、零短信费用；同步内置「游客快速体验」无缝兜底。
 - **公网在线联机（6 位好友房间码 + 实时快速匹配）**：
-  - 新增 `server/` 免费公网联机后端：支持 **Cloudflare Workers + SQLite Durable Objects**（免费版 ¥0/月，WebSocket Hibernation API）与零第三方依赖的 `Node.js` 本地/自建服务双模运行，附 4 项端到端服务端集成测试（`server/test/server.test.mjs` 全通过）。
+  - 新增 `server/` 免费公网联机后端：支持 **Cloudflare Workers + SQLite Durable Objects**（免费版 ¥0/月，WebSocket Hibernation API）与零第三方依赖的 `Node.js` 本地/自建服务双模运行，附 6 项端到端服务端集成测试（`server/test/server.test.mjs` 全通过）。
   - 新增客户端 `OnlineProtocol.ets`、`OnlineChessService.ets` 与双主题液态玻璃大厅 `OnlineLobbyOverlay.ets`：支持一键复制/智能识别微信邀请口令中的 6 位房间码、按棋钟档位实时快速匹配、服务器地址界面内免重编配置与 `/health` 一键测速。
   - 首页底部升级为对称 2×2 液态玻璃架构网格（`同机双人 | 残局研习` + `在线联机 | 局域网联机`），对弈舞台完整适配 `'online'` 模式（自动翻转、实时 `ms` 延迟、棋钟同步、远程提和/认输/互换黑白再战、赛后 Stockfish 分析与实名 PGN 导出）。
-  - 补齐 `obfuscation-rules.txt` 公网 WebSocket 与 Account Kit 混淆白名单，新增 `OnlineProtocol.test.ets` 4 项单测（Hypium 总单测达 **26/26 全通过**）。
-
----
-
-## [1.1.0] - 2026-12-13
-
-### 新增（Added）
 - **零服务器局域网联机对弈（LAN P2P）**：
-  - 新增 `LanProtocol.ets`（字节流拆粘包 UTF-8 NDJSON 协议、IPv4 私有网段优选、地址解析与 mDNS 元数据编解码）与 `LanChessService.ets`（原生 `TCPSocketServer` / `TCPSocket` + `mDNS` 自动发现与广播 + 5 秒心跳保活与 15 秒断线检测）。
-  - 新增双主题液态玻璃联机大厅 `LanLobbyOverlay.ets`：免登录自定义昵称、创建房间（执白/执黑、费舍尔棋钟、本机局域网地址一键复制）、加入房间（同 Wi-Fi mDNS 自动发现列表 + `IP(:端口)` 手动直连）。
-  - 对弈舞台完整适配 `'lan'` 模式：自动翻转己方视角、严格回合防误触、公平模式隐藏引擎提示与透视镜、顶栏实时 `ms` 延迟胶囊、棋钟同步、远程提和确认、投子认输、互换黑白再战邀约及赛后 Stockfish 全盘分析 / 实名 PGN 导出。
-  - 新增 `AppSettingsService` 玩家联机昵称持久化，并在 `obfuscation-rules.txt` 中保留全部 LAN 协议 JSON 属性名确保 Release 混淆包稳定通信。
-  - 新增 `LanProtocol.test.ets` 6 项 Hypium 单元测试（总单测提升至 **22/22 全部通过**），并同步更新 `PRIVACY.md`（补充 `ohos.permission.GET_NETWORK_INFO` 本地局域网说明）。
+  - 新增 `LanProtocol.ets`（字节流拆粘包 UTF-8 NDJSON 协议、IPv4 私有网段优选、地址解析与 mDNS 元数据编解码）、`LanChessService.ets`（原生 `TCPSocketServer` / `TCPSocket` + `mDNS` 自动发现与广播 + 5 秒心跳保活与 15 秒断线检测）与双主题大厅 `LanLobbyOverlay.ets`。
 
-### 优化（Fixed & Polished）
-- 修复对弈舞台顶栏右侧状态胶囊宽度撑满导致居中标题被挤压的问题，统一固定为 78vp 光学胶囊。
-- 修复 `LanLobbyOverlay` 短内容垂直居中偏移，锚定顶部齐平状态栏安全区。
+### 修复与加固（Fixed & Hardened）
+- **公网联机与登录全链路加固**：客户端新增 10s 建连握手超时、12s 匹配入房超时、20s 心跳断线检测与发送失败保护，大厅输入框未点保存时自动同步落盘，对局状态机完全隔离旧会话；双端服务端（Cloudflare Workers & Node.js）补齐防幽灵匹配、已开局房间拒绝迟入、同账号重入挤下线及 RFC6455 分片帧支持。
+- **每日一题与「仅最优解」全链路修复**：修复棋盘飞行动画层拦截回吃点击的问题；「仅最优解」支持等效将杀与 Stockfish 等效最优着法核验；修复选题竞态锁死、Lichess FEN / 易位 UCI / 50 步半回合计数归零及 `p41` 闪将校验。
+- **发版文案与版本收口**：将登录报错与联机大厅提示润色为面向普通玩家的友好文案（保留 `hilog` 工程诊断日志），统一版本号为 `0.8.0`（`versionCode: 1000800`），并更新 `obfuscation-rules.txt` 与 `RELEASE_CHECKLIST.md`。
 
 ---
 
-## [1.0.0] - 待发布（Release Candidate Ready）
+## [0.7.0] - 2026-12-13（单机完整版基线）
 
 ### 核心特性（Added）
 - **原生 Stockfish 11 C++ NAPI 引擎**：通过 HarmonyOS NDK / NAPI（`libstockfish_napi.so`）集成 Stockfish 11，支持 `arm64-v8a` 与 `x86_64` 双架构；采用单队列串行异步工作泵与代次取消机制，零阻塞主线程。

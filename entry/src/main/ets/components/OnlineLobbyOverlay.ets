@@ -128,7 +128,7 @@ export struct OnlineLobbyOverlay {
     const normalized = normalizeOnlineServerUrl(rawCandidate);
     if (!normalized) {
       this.showServerEditor = true;
-      this.localValidationError = '请先在底部填写你的免费 Cloudflare Workers 或本地服务器地址并保存';
+      this.localValidationError = '请先在下方填写有效的联机服务器地址并保存';
       return false;
     }
     // 自动将输入框中已填写但尚未点击「保存」的合法地址同步落盘，避免建房/加房/匹配仍读旧地址
@@ -316,7 +316,7 @@ export struct OnlineLobbyOverlay {
                 })
 
                 SpringPillButton({
-                  label: '先用游客身份试玩（无需配置 AGC）',
+                  label: '先用游客身份快速体验',
                   styleVariant: 'glass',
                   btnHeight: 40,
                   fontSizeVp: 12.5,
@@ -804,7 +804,7 @@ export struct OnlineLobbyOverlay {
                   Text(
                     this.serverStatusText.length > 0
                       ? this.serverStatusText
-                      : (this.serverUrl.length > 0 ? this.serverUrl : '尚未配置公网地址（支持免费 Cloudflare Workers）')
+                      : (this.serverUrl.length > 0 ? this.serverUrl : '尚未配置联机服务器地址')
                   )
                     .fontSize(11.5)
                     .fontColor(
@@ -837,7 +837,7 @@ export struct OnlineLobbyOverlay {
               if (this.showServerEditor) {
                 TextInput({
                   text: this.serverUrlInput,
-                  placeholder: '例如 https://xxx.workers.dev 或 192.168.1.8:8787'
+                  placeholder: '例如 https://chess.example.com 或 192.168.1.8:8787'
                 })
                   .height(42)
                   .width('100%')
@@ -880,7 +880,7 @@ export struct OnlineLobbyOverlay {
                 }
                 .width('100%')
 
-                Text('免费部署提示：在项目 server/ 目录执行 npx wrangler deploy，即可获得免费的 Cloudflare Workers 公网联机地址。')
+                Text('提示：支持填写 HTTPS / WSS 公网联机地址或局域网自建节点（IP:端口），保存后即可自动测速连接。')
                   .fontSize(10.5)
                   .lineHeight(16)
                   .fontColor(this.t().inkSubtle)

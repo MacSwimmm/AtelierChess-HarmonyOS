@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "1.0.0",
+  "version": "0.8.0",
   "description": "Atelier Chess 格弈国际象棋主模块（ArkTS 规则引擎 + Stockfish 11 NAPI）",
   "main": "",
   "author": "MacSwimmm",

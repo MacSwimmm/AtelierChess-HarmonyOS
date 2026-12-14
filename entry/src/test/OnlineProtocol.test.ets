@@ -96,9 +96,9 @@ export default function onlineProtocolTest() {
 
       expect(formatAccountKitError(1001502012).indexOf('取消') >= 0).assertTrue();
       expect(formatAccountKitError(1001502001).indexOf('系统') >= 0).assertTrue();
-      expect(formatAccountKitError(1001500001).indexOf('AGC') >= 0).assertTrue();
-      expect(formatAccountKitError(1001502003).indexOf('client_id') >= 0).assertTrue();
-      expect(formatAccountKitError(1001502009).indexOf('AGC') >= 0).assertTrue();
+      expect(formatAccountKitError(1001500001).indexOf('签名') >= 0).assertTrue();
+      expect(formatAccountKitError(1001502003).indexOf('暂未就绪') >= 0).assertTrue();
+      expect(formatAccountKitError(1001502009).indexOf('繁忙') >= 0).assertTrue();
     });
   });
 }

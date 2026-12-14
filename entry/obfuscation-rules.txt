@@ -119,3 +119,10 @@ authorizationCode
 idToken
 state
 nonce
+data
+forceLogin
+idTokenSignAlgorithm
+idType
+idValue
+nickName
+avatarUri

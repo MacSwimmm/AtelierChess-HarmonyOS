@@ -35,10 +35,10 @@ export struct OnlineLobbyOverlay {
   @Prop accountProvider: AccountProviderType = 'none';
   @Prop accountShortTag: string = '';
   @Prop isSigningIn: boolean = false;
-  @Prop nickname: string = '格弈棋手';
+  @Prop @Watch('onNicknamePropChanged') nickname: string = '格弈棋手';
   @Prop initialTimeControlIdx: number = 0;
 
-  @Prop serverUrl: string = '';
+  @Prop @Watch('onServerUrlPropChanged') serverUrl: string = '';
   @Prop serverStatusText: string = '';
   @Prop serverStatusOk: boolean = false;
   @Prop isCheckingServer: boolean = false;
@@ -50,6 +50,7 @@ export struct OnlineLobbyOverlay {
   @Prop createdRoomTimeIdx: number = 0;
   @Prop isMatching: boolean = false;
   @Prop matchingCount: number = 1;
+  @Prop connectingHint: string = '';
   @Prop errorMessage: string = '';
 
   onClose: () => void = () => {};
@@ -57,7 +58,9 @@ export struct OnlineLobbyOverlay {
   onGuestSignIn: () => void = () => {};
   onSignOut: () => void = () => {};
   onNicknameChange: (name: string) => void = () => {};
+  onSaveServerUrl: (url: string) => void = () => {};
   onSaveAndTestServer: (url: string) => void = () => {};
+  onClearError: () => void = () => {};
   onCreateFriendRoom: (hostColor: PieceColor, timeControlIdx: number) => void = () => {};
   onJoinFriendRoom: (roomCode: string) => void = () => {};
   onStartQuickMatch: (timeControlIdx: number) => void = () => {};
@@ -88,6 +91,18 @@ export struct OnlineLobbyOverlay {
     }
   }
 
+  private onNicknamePropChanged(): void {
+    if (this.nickname && this.nickname !== this.nicknameInput) {
+      this.nicknameInput = this.nickname;
+    }
+  }
+
+  private onServerUrlPropChanged(): void {
+    if (this.serverUrl && this.serverUrl !== this.serverUrlInput) {
+      this.serverUrlInput = this.serverUrl;
+    }
+  }
+
   aboutToDisappear(): void {
     if (this.copyTimer !== -1) {
       clearTimeout(this.copyTimer);
@@ -109,11 +124,17 @@ export struct OnlineLobbyOverlay {
       this.localValidationError = '请先使用「华为账号登录」或「游客试玩」后再进入公网对弈';
       return false;
     }
-    const normalized = normalizeOnlineServerUrl(this.serverUrlInput.length > 0 ? this.serverUrlInput : this.serverUrl);
+    const rawCandidate = this.serverUrlInput.trim().length > 0 ? this.serverUrlInput : this.serverUrl;
+    const normalized = normalizeOnlineServerUrl(rawCandidate);
     if (!normalized) {
       this.showServerEditor = true;
       this.localValidationError = '请先在底部填写你的免费 Cloudflare Workers 或本地服务器地址并保存';
       return false;
+    }
+    // 自动将输入框中已填写但尚未点击「保存」的合法地址同步落盘，避免建房/加房/匹配仍读旧地址
+    if (normalized.httpBase !== this.serverUrl) {
+      this.serverUrlInput = normalized.httpBase;
+      this.onSaveServerUrl(normalized.httpBase);
     }
     return true;
   }
@@ -329,7 +350,7 @@ export struct OnlineLobbyOverlay {
                   Blank()
 
                   if (this.accountProvider === 'guest' && !this.isBusyWaiting()) {
-                    Text('绑华为号')
+                    Text(this.isSigningIn ? '授权中…' : '绑华为号')
                       .fontSize(11)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.t().isDark ? this.t().accent : this.t().accentDeep)
@@ -338,8 +359,11 @@ export struct OnlineLobbyOverlay {
                       .backgroundColor(this.t().accentSoftFill)
                       .margin({ right: 6 })
                       .onClick(() => {
-                        feedbackService.tap();
-                        this.onHuaweiSignIn();
+                        if (!this.isSigningIn) {
+                          feedbackService.tap();
+                          this.localValidationError = '';
+                          this.onHuaweiSignIn();
+                        }
                       })
                   }
 
@@ -420,6 +444,7 @@ export struct OnlineLobbyOverlay {
               }
               this.activeTabIdx = idx;
               this.localValidationError = '';
+              this.onClearError();
             }
           })
 
@@ -484,6 +509,19 @@ export struct OnlineLobbyOverlay {
                       }
                     }
                   })
+
+                  if (this.isConnecting) {
+                    SpringPillButton({
+                      label: '取消连接',
+                      styleVariant: 'glass',
+                      btnHeight: 40,
+                      fontSizeVp: 13,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.onCancelPending();
+                      }
+                    })
+                  }
                 }
                 .width('100%')
               }
@@ -613,6 +651,9 @@ export struct OnlineLobbyOverlay {
                     if (this.localValidationError.length > 0) {
                       this.localValidationError = '';
                     }
+                    if (this.errorMessage.length > 0) {
+                      this.onClearError();
+                    }
                   })
                   .onSubmit(() => {
                     this.submitJoinByCode();
@@ -629,6 +670,19 @@ export struct OnlineLobbyOverlay {
                     }
                   }
                 })
+
+                if (this.isConnecting) {
+                  SpringPillButton({
+                    label: '取消连接',
+                    styleVariant: 'glass',
+                    btnHeight: 40,
+                    fontSizeVp: 13,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.onCancelPending();
+                    }
+                  })
+                }
               }
               .width('100%')
             }
@@ -667,8 +721,10 @@ export struct OnlineLobbyOverlay {
                     .width('100%')
 
                   CinematicGoldButton({
-                    icon: '⚡',
-                    label: '开始在线匹配',
+                    icon: this.isConnecting ? '◌' : '⚡',
+                    label: this.isConnecting
+                      ? (this.connectingHint.length > 0 ? this.connectingHint : '正在连接匹配队列…')
+                      : '开始在线匹配',
                     subLabel: `${this.timeLabels[this.selectedTimeIdx]} · 实时配对全球在线棋友`,
                     themeMode: this.themeMode,
                     onAction: () => {
@@ -678,6 +734,19 @@ export struct OnlineLobbyOverlay {
                       }
                     }
                   })
+
+                  if (this.isConnecting) {
+                    SpringPillButton({
+                      label: '取消匹配',
+                      styleVariant: 'glass',
+                      btnHeight: 40,
+                      fontSizeVp: 13,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        this.onCancelPending();
+                      }
+                    })
+                  }
                 }
                 .width('100%')
               } else {
@@ -782,6 +851,9 @@ export struct OnlineLobbyOverlay {
                     this.serverUrlInput = val;
                     if (this.localValidationError.length > 0) {
                       this.localValidationError = '';
+                    }
+                    if (this.errorMessage.length > 0) {
+                      this.onClearError();
                     }
                   })
                   .onSubmit(() => {

@@ -1,7 +1,8 @@
 /**
  * Atelier Chess 公网在线联机 WebSocket 客户端服务（HarmonyOS NEXT @kit.NetworkKit）
  * - 支持：服务器健康测速 (/health)、6 位好友房建房/加房、实时路人快速匹配与完整对局同步
- * - 内置 5 秒心跳测延迟（ms）、15 秒断线超时检测与代次令牌防旧会话回调串扰
+ * - 内置：10 秒建连握手超时、12 秒匹配入房超时、5 秒心跳测延迟（ms）、20 秒心跳断线检测、
+ *   发送失败断线保护与代次令牌防旧会话回调串扰
  */
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http, webSocket } from '@kit.NetworkKit';
@@ -19,7 +20,9 @@ import {
 const LOG_DOMAIN = 0x3210;
 const LOG_TAG = 'AtelierOnline';
 const HEARTBEAT_INTERVAL_MS: number = 5000;
-const HEARTBEAT_TIMEOUT_MS: number = 15000;
+const HEARTBEAT_TIMEOUT_MS: number = 20000;
+const CONNECT_TIMEOUT_MS: number = 10000;
+const MATCH_JOIN_TIMEOUT_MS: number = 12000;
 
 export type OnlinePhase = 'idle' | 'connecting' | 'waiting_friend' | 'matching' | 'playing';
 export type OnlineRole = 'none' | 'host' | 'guest';
@@ -46,6 +49,7 @@ export interface OnlineMatchStartInfo {
 export interface OnlineServiceCallbacks {
   onRoomCreated?: (roomCode: string, hostColor: PieceColor, timeControlIdx: number) => void;
   onMatchWaiting?: (waitingCount: number, timeControlIdx: number) => void;
+  onMatchFound?: (roomId: string, opponentName: string) => void;
   onMatchStarted?: (info: OnlineMatchStartInfo) => void;
   onMoveReceived?: (uci: string, ply: number, whiteTimeMs: number, blackTimeMs: number) => void;
   onDrawOfferReceived?: (senderColor: PieceColor) => void;
@@ -71,8 +75,63 @@ interface HealthResponsePayload {
   runtime?: string;
 }
 
+function formatNetworkError(code: number | undefined, prefix: string): string {
+  switch (code) {
+    case 200:
+      return `${prefix}：连接被拒绝或服务器不可达，请检查服务器地址与端口`;
+    case 201:
+      return `${prefix}：缺少网络访问权限`;
+    case 401:
+      return `${prefix}：请求参数异常`;
+    case 2300006:
+      return `${prefix}：无法解析服务器域名，请检查地址或网络`;
+    case 2300007:
+      return `${prefix}：服务器拒绝连接，请确认服务已启动且端口放行`;
+    case 2300028:
+      return `${prefix}：连接超时，请检查网络或更换服务器地址`;
+    case 2300060:
+      return `${prefix}：TLS/SSL 证书校验失败`;
+    case 2302001:
+      return `${prefix}：WebSocket 地址格式错误或协议受限`;
+    case 2302002:
+      return `${prefix}：TLS 证书配置异常`;
+    case 2302998:
+    case 1007900201:
+      return `${prefix}：当前域名或明文连接被系统策略拦截`;
+    default:
+      if (code !== undefined && code >= 0) {
+        return `${prefix}（错误码 ${code}）`;
+      }
+      return prefix;
+  }
+}
+
+function formatCloseReason(code: number | undefined, rawReason: string | undefined, roomId: string): string {
+  const reason = (rawReason ?? '').trim();
+  if (code === 4004 || reason === 'room_not_found') {
+    return roomId ? `房间 #${roomId} 不存在或已关闭` : '房间不存在或已关闭';
+  }
+  if (code === 4009 || reason === 'room_full' || reason === 'room_started') {
+    return roomId ? `房间 #${roomId} 已满或已开始对局` : '房间已满或已开始对局';
+  }
+  if (code === 4000 || reason === 'invalid_code') {
+    return '无效的 6 位房间码';
+  }
+  if (code === 4010 || reason === 'room_conflict') {
+    return '房间号冲突，请重试创建';
+  }
+  if (code === 4011 || reason === 'duplicate_seat') {
+    return '重复进入同一对局席位，请重试';
+  }
+  if (reason.length > 0 && reason !== 'CLOSE_NORMAL' && reason !== 'client_disconnect' && reason !== 'matched') {
+    return `联机已断开 (${reason})`;
+  }
+  return '与联机服务器的连接已断开';
+}
+
 class OnlineChessService {
   private ws: webSocket.WebSocket | undefined = undefined;
+  private wsOpened: boolean = false;
   private phase: OnlinePhase = 'idle';
   private role: OnlineRole = 'none';
   private sessionGen: number = 0;
@@ -89,6 +148,8 @@ class OnlineChessService {
   private matchKind: 'friend' | 'match' = 'friend';
 
   private heartbeatTimer: number = -1;
+  private connectTimeoutTimer: number = -1;
+  private matchJoinTimeoutTimer: number = -1;
   private lastRecvMs: number = 0;
 
   setCallbacks(callbacks: OnlineServiceCallbacks): void {
@@ -146,11 +207,12 @@ class OnlineChessService {
       };
     } catch (err) {
       const biz = err as BusinessError;
+      const code = typeof biz?.code === 'number' ? biz.code : undefined;
       return {
         ok: false,
         rttMs: 0,
         runtime: '',
-        message: `无法连接服务器（${biz?.code ?? '网络超时'}）`
+        message: formatNetworkError(code, '无法连接服务器')
       };
     } finally {
       try {
@@ -183,6 +245,7 @@ class OnlineChessService {
     this.hostColor = hostColor;
     this.localColor = hostColor;
     this.timeControlIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, Math.floor(timeControlIdx)));
+    this.roomId = '';
     this.role = 'host';
     this.matchKind = 'friend';
     this.phase = 'connecting';
@@ -197,7 +260,7 @@ class OnlineChessService {
       this.timeControlIdx,
       'host'
     );
-    return this.openWebSocket(url, gen, false);
+    return this.openWebSocket(url, gen, false, false);
   }
 
   /**
@@ -235,7 +298,7 @@ class OnlineChessService {
       0,
       'guest'
     );
-    return this.openWebSocket(url, gen, false);
+    return this.openWebSocket(url, gen, false, false);
   }
 
   /**
@@ -259,31 +322,48 @@ class OnlineChessService {
     this.localUserId = userId;
     this.localNickname = sanitizeLanNickname(nickname);
     this.timeControlIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, Math.floor(timeControlIdx)));
+    this.roomId = '';
     this.role = 'none';
     this.matchKind = 'match';
-    this.phase = 'matching';
+    this.phase = 'connecting';
 
     const url = buildMatchWsUrl(endpoints.wsBase, this.localUserId, this.localNickname, this.timeControlIdx);
-    return this.openWebSocket(url, gen, true);
+    return this.openWebSocket(url, gen, true, false);
   }
 
-  private async openWebSocket(wsUrl: string, gen: number, isMatchQueue: boolean): Promise<boolean> {
+  private async openWebSocket(
+    wsUrl: string,
+    gen: number,
+    isMatchQueue: boolean,
+    isMatchedRoomJoin: boolean
+  ): Promise<boolean> {
     const sock = webSocket.createWebSocket();
     this.ws = sock;
+    this.wsOpened = false;
     this.lastRecvMs = Date.now();
+    this.startConnectTimeout(gen);
 
     sock.on('open', (err: BusinessError, _value: Object) => {
       if (gen !== this.sessionGen) {
         return;
       }
+      this.stopConnectTimeout();
       if (err) {
         hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws open err: %{public}s', JSON.stringify(err));
-        this.handleUnexpectedDisconnect('连接联机服务器失败');
+        const code = typeof err?.code === 'number' ? err.code : undefined;
+        this.failBeforePlaying(formatNetworkError(code, '连接联机服务器失败'));
         return;
       }
+      this.wsOpened = true;
       this.lastRecvMs = Date.now();
       this.startHeartbeat(gen);
-      hilog.info(LOG_DOMAIN, LOG_TAG, 'ws opened (matchQueue=%{public}s)', isMatchQueue ? 'yes' : 'no');
+      if (isMatchedRoomJoin) {
+        this.startMatchJoinTimeout(gen);
+      }
+      // 握手成功后立刻发首帧 ping，尽快刷新延迟并验证双向链路
+      this.sendMessage({ t: 'ping', ts: Date.now() }, gen);
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'ws opened (matchQueue=%{public}s, matchJoin=%{public}s)',
+        isMatchQueue ? 'yes' : 'no', isMatchedRoomJoin ? 'yes' : 'no');
     });
 
     sock.on('message', (err: BusinessError, value: string | ArrayBuffer) => {
@@ -303,11 +383,14 @@ class OnlineChessService {
       if (gen !== this.sessionGen) {
         return;
       }
-      // 匹配成功切换到正式房间时，会主动递增 sessionGen，故此处仅处理真正意外断开
-      const reason = (closeInfo && closeInfo.reason && closeInfo.reason !== 'CLOSE_NORMAL')
-        ? `联机已断开 (${closeInfo.reason})`
-        : '与联机服务器的连接已断开';
-      this.handleUnexpectedDisconnect(reason);
+      const closeCode = closeInfo ? closeInfo.code : undefined;
+      const closeReason = closeInfo ? closeInfo.reason : undefined;
+      const reason = formatCloseReason(closeCode, closeReason, this.roomId);
+      if (this.phase === 'playing') {
+        this.handleUnexpectedDisconnect(reason);
+      } else {
+        this.failBeforePlaying(reason);
+      }
     });
 
     sock.on('error', (err: BusinessError) => {
@@ -315,7 +398,12 @@ class OnlineChessService {
         return;
       }
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws error: %{public}s', JSON.stringify(err));
-      this.handleUnexpectedDisconnect('网络波动导致联机中断，请检查服务器地址与网络');
+      const code = typeof err?.code === 'number' ? err.code : undefined;
+      if (this.phase === 'playing') {
+        this.handleUnexpectedDisconnect(formatNetworkError(code, '网络波动导致联机中断'));
+      } else {
+        this.failBeforePlaying(formatNetworkError(code, '无法连接联机服务器'));
+      }
     });
 
     try {
@@ -324,10 +412,8 @@ class OnlineChessService {
     } catch (err) {
       if (gen === this.sessionGen) {
         const biz = err as BusinessError;
-        this.cleanupSocketOnly();
-        this.phase = 'idle';
-        this.role = 'none';
-        this.emitError(`连接联机服务器失败（错误码 ${biz?.code ?? -1}）`);
+        const code = typeof biz?.code === 'number' ? biz.code : undefined;
+        this.failBeforePlaying(formatNetworkError(code, '连接联机服务器失败'));
       }
       return false;
     }
@@ -335,7 +421,7 @@ class OnlineChessService {
 
   private dispatchMessage(msg: OnlineMessage, gen: number): void {
     if (msg.t === 'ping') {
-      this.sendMessage({ t: 'pong', ts: msg.ts ?? Date.now() });
+      this.sendMessage({ t: 'pong', ts: msg.ts ?? Date.now() }, gen);
       return;
     }
     if (msg.t === 'pong') {
@@ -350,11 +436,7 @@ class OnlineChessService {
 
     if (msg.t === 'error') {
       const reason = msg.reason && msg.reason.length > 0 ? msg.reason : '联机请求失败';
-      this.sessionGen++;
-      this.cleanupSocketOnly();
-      this.phase = 'idle';
-      this.role = 'none';
-      this.emitError(reason);
+      this.failBeforePlaying(reason);
       return;
     }
 
@@ -385,6 +467,7 @@ class OnlineChessService {
       const nextHostColor: PieceColor = msg.hostColor === 'b' ? 'b' : 'w';
       const nextTimeIdx = msg.timeControlIdx ?? this.timeControlIdx;
       const roomCode = msg.roomId;
+      const matchedOpponent = sanitizeLanNickname(msg.opponentName ?? '', '在线棋友');
 
       const nextGen = ++this.sessionGen;
       this.cleanupSocketOnly();
@@ -393,8 +476,13 @@ class OnlineChessService {
       this.hostColor = nextHostColor;
       this.localColor = seat === 'host' ? nextHostColor : (nextHostColor === 'w' ? 'b' : 'w');
       this.timeControlIdx = nextTimeIdx;
+      this.opponentNickname = matchedOpponent;
       this.matchKind = 'match';
       this.phase = 'connecting';
+
+      if (this.callbacks.onMatchFound) {
+        this.callbacks.onMatchFound(roomCode, matchedOpponent);
+      }
 
       const roomUrl = buildRoomWsUrl(
         this.serverWsBase,
@@ -406,11 +494,16 @@ class OnlineChessService {
         nextTimeIdx,
         seat
       );
-      this.openWebSocket(roomUrl, nextGen, false).catch(() => {});
+      this.openWebSocket(roomUrl, nextGen, false, true).catch(() => {});
       return;
     }
 
     if (msg.t === 'start') {
+      if (this.phase === 'playing') {
+        return;
+      }
+      this.stopConnectTimeout();
+      this.stopMatchJoinTimeout();
       this.phase = 'playing';
       const hc: PieceColor = msg.hostColor === 'b' ? 'b' : 'w';
       this.hostColor = hc;
@@ -523,6 +616,42 @@ class OnlineChessService {
     }
   }
 
+  private startConnectTimeout(gen: number): void {
+    this.stopConnectTimeout();
+    this.connectTimeoutTimer = setTimeout(() => {
+      this.connectTimeoutTimer = -1;
+      if (gen !== this.sessionGen || this.wsOpened) {
+        return;
+      }
+      this.failBeforePlaying('连接联机服务器超时，请检查服务器地址与网络状态');
+    }, CONNECT_TIMEOUT_MS);
+  }
+
+  private stopConnectTimeout(): void {
+    if (this.connectTimeoutTimer !== -1) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = -1;
+    }
+  }
+
+  private startMatchJoinTimeout(gen: number): void {
+    this.stopMatchJoinTimeout();
+    this.matchJoinTimeoutTimer = setTimeout(() => {
+      this.matchJoinTimeoutTimer = -1;
+      if (gen !== this.sessionGen || this.phase === 'playing') {
+        return;
+      }
+      this.failBeforePlaying('对手未能及时进入对局房间，请重新发起匹配');
+    }, MATCH_JOIN_TIMEOUT_MS);
+  }
+
+  private stopMatchJoinTimeout(): void {
+    if (this.matchJoinTimeoutTimer !== -1) {
+      clearTimeout(this.matchJoinTimeoutTimer);
+      this.matchJoinTimeoutTimer = -1;
+    }
+  }
+
   private startHeartbeat(gen: number): void {
     this.stopHeartbeat();
     this.lastRecvMs = Date.now();
@@ -535,7 +664,7 @@ class OnlineChessService {
         this.handleUnexpectedDisconnect('网络心跳超时，与服务器连接中断');
         return;
       }
-      this.sendMessage({ t: 'ping', ts: Date.now() });
+      this.sendMessage({ t: 'ping', ts: Date.now() }, gen);
     }, HEARTBEAT_INTERVAL_MS);
   }
 
@@ -544,6 +673,14 @@ class OnlineChessService {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = -1;
     }
+  }
+
+  private failBeforePlaying(reason: string): void {
+    this.sessionGen++;
+    this.cleanupSocketOnly();
+    this.phase = 'idle';
+    this.role = 'none';
+    this.emitError(reason);
   }
 
   private handleUnexpectedDisconnect(reason: string): void {
@@ -571,27 +708,27 @@ class OnlineChessService {
       fen: fen,
       whiteTimeMs: whiteTimeMs,
       blackTimeMs: blackTimeMs
-    });
+    }, this.sessionGen);
   }
 
   sendDrawOffer(senderColor: PieceColor): void {
-    this.sendMessage({ t: 'draw_offer', senderColor: senderColor });
+    this.sendMessage({ t: 'draw_offer', senderColor: senderColor }, this.sessionGen);
   }
 
   sendDrawReply(accepted: boolean): void {
-    this.sendMessage({ t: 'draw_reply', accepted: accepted });
+    this.sendMessage({ t: 'draw_reply', accepted: accepted }, this.sessionGen);
   }
 
   sendResign(senderColor: PieceColor): void {
-    this.sendMessage({ t: 'resign', senderColor: senderColor });
+    this.sendMessage({ t: 'resign', senderColor: senderColor }, this.sessionGen);
   }
 
   sendTimeout(loserColor: PieceColor): void {
-    this.sendMessage({ t: 'timeout', loserColor: loserColor });
+    this.sendMessage({ t: 'timeout', loserColor: loserColor }, this.sessionGen);
   }
 
   sendRematchOffer(swapColors: boolean = true): void {
-    this.sendMessage({ t: 'rematch_offer', swapColors: swapColors });
+    this.sendMessage({ t: 'rematch_offer', swapColors: swapColors }, this.sessionGen);
   }
 
   sendRematchReply(accepted: boolean, swapColors: boolean = true): OnlineMatchStartInfo | undefined {
@@ -606,7 +743,7 @@ class OnlineChessService {
       timeControlIdx: this.timeControlIdx,
       whiteTimeMs: initMs,
       blackTimeMs: initMs
-    });
+    }, this.sessionGen);
     if (!accepted) {
       return undefined;
     }
@@ -625,17 +762,23 @@ class OnlineChessService {
     };
   }
 
-  private sendMessage(msg: OnlineMessage): void {
-    if (!this.ws) {
+  private sendMessage(msg: OnlineMessage, gen: number): void {
+    if (!this.ws || !this.wsOpened || gen !== this.sessionGen) {
       return;
     }
     this.ws.send(JSON.stringify(msg)).catch((err: BusinessError) => {
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'ws send failed: %{public}s', JSON.stringify(err));
+      if (gen === this.sessionGen && this.phase === 'playing') {
+        this.handleUnexpectedDisconnect('网络发送失败，与联机服务器连接中断');
+      }
     });
   }
 
   private cleanupSocketOnly(): void {
     this.stopHeartbeat();
+    this.stopConnectTimeout();
+    this.stopMatchJoinTimeout();
+    this.wsOpened = false;
     const sock = this.ws;
     this.ws = undefined;
     if (sock) {
@@ -650,11 +793,20 @@ class OnlineChessService {
   }
 
   async disconnectAll(notifyPeer: boolean = true): Promise<void> {
+    const prevPhase = this.phase;
+    const sock = this.ws;
+    const opened = this.wsOpened;
     this.sessionGen++;
-    if (notifyPeer && this.ws) {
-      try {
-        await this.ws.send(JSON.stringify({ t: 'leave', reason: '对手已离开房间' }));
-      } catch (_e) {}
+    if (sock && opened) {
+      if (prevPhase === 'matching') {
+        try {
+          await sock.send(JSON.stringify({ t: 'cancel_match' }));
+        } catch (_e) {}
+      } else if (notifyPeer && prevPhase === 'playing') {
+        try {
+          await sock.send(JSON.stringify({ t: 'leave', reason: '对手已离开房间' }));
+        } catch (_e) {}
+      }
     }
     this.cleanupSocketOnly();
     this.phase = 'idle';

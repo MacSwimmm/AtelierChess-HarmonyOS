@@ -241,8 +241,11 @@ struct Index {
   @State private onlineCreatedRoomTimeIdx: number = 0;
   @State private onlineIsMatching: boolean = false;
   @State private onlineMatchingCount: number = 1;
+  @State private onlineConnectingHint: string = '';
   @State private onlineErrorText: string = '';
   @State private onlineMatchKind: 'friend' | 'match' = 'friend';
+  private onlineHealthCheckToken: number = 0;
+  private remoteOpponentZeroMs: number = 0;
 
   // 局域网联机（LAN）状态
   @State private showLanLobby: boolean = false;
@@ -370,8 +373,9 @@ struct Index {
   }
 
   onBackgroundStateChanged(): void {
-    if (!this.isAppInBackground) {
-      // 回到前台时重置棋钟基准时间戳，避免把后台停留时间误扣入棋钟
+    if (!this.isAppInBackground && !this.isRemoteMode()) {
+      // 非联机模式下回到前台重置棋钟基准时间戳，避免把后台停留时间误扣入棋钟；
+      // 联机模式时钟以真实流逝时间为准，防止后台停表与对手产生时间漂移
       this.lastClockTickMs = Date.now();
     }
   }
@@ -536,6 +540,7 @@ struct Index {
       return;
     }
     this.cancelAllEngineTasks();
+    this.disconnectActiveRemoteSessions();
     stockfishService.startNewGame();
     this.stopClock();
     this.clearPuzzleTimer();
@@ -911,7 +916,8 @@ struct Index {
     this.lastClockSaveMs = this.lastClockTickMs;
     this.clockTimer = setInterval(() => {
       const now = Date.now();
-      const delta = Math.min(1000, Math.max(0, now - this.lastClockTickMs));
+      const rawDelta = Math.max(0, now - this.lastClockTickMs);
+      const delta = this.isRemoteMode() ? rawDelta : Math.min(1000, rawDelta);
       this.lastClockTickMs = now;
       const isLanPaused = this.isRemoteMode()
         ? (this.currentScreen !== 'game' ||
@@ -933,17 +939,38 @@ struct Index {
           this.replayPly >= 0 ||
           this.moveHistory.length === 0);
       if (isLanPaused) {
+        this.remoteOpponentZeroMs = 0;
         return;
       }
       if (this.currentTurn === 'w') {
         this.whiteTimeMs = Math.max(0, this.whiteTimeMs - delta);
         if (this.whiteTimeMs <= 0) {
-          this.handleTimeout('w', true);
+          if (this.isRemoteMode() && this.lanLocalColor !== 'w') {
+            this.remoteOpponentZeroMs += delta;
+            if (this.remoteOpponentZeroMs >= 1500) {
+              this.remoteOpponentZeroMs = 0;
+              this.handleTimeout('w', true);
+            }
+          } else {
+            this.handleTimeout('w', true);
+          }
+        } else {
+          this.remoteOpponentZeroMs = 0;
         }
       } else {
         this.blackTimeMs = Math.max(0, this.blackTimeMs - delta);
         if (this.blackTimeMs <= 0) {
-          this.handleTimeout('b', true);
+          if (this.isRemoteMode() && this.lanLocalColor !== 'b') {
+            this.remoteOpponentZeroMs += delta;
+            if (this.remoteOpponentZeroMs >= 1500) {
+              this.remoteOpponentZeroMs = 0;
+              this.handleTimeout('b', true);
+            }
+          } else {
+            this.handleTimeout('b', true);
+          }
+        } else {
+          this.remoteOpponentZeroMs = 0;
         }
       }
       if (!this.isRemoteMode() && now - this.lastClockSaveMs >= 3000) {
@@ -1092,6 +1119,7 @@ struct Index {
     this.activePuzzle = puzzle;
 
     this.cancelAllEngineTasks();
+    this.disconnectActiveRemoteSessions();
     this.stopClock();
     this.clearPuzzleTimer();
 
@@ -1365,10 +1393,27 @@ struct Index {
 
   // ===================== 公网在线联机（Online WebSocket + 华为账号）调度 =====================
 
+  private disconnectActiveRemoteSessions(): void {
+    if (this.isRemoteMode()) {
+      if (this.gameMode === 'online') {
+        onlineChessService.disconnectAll(true).catch(() => {});
+      } else {
+        lanChessService.disconnectAll(true).catch(() => {});
+      }
+      this.lanDisconnected = false;
+      this.lanDisconnectReason = '';
+      this.lanDrawOfferSent = false;
+      this.lanRematchSent = false;
+      this.showLanRematchDialog = false;
+      this.remoteOpponentZeroMs = 0;
+    }
+  }
+
   private registerOnlineCallbacks(): void {
     onlineChessService.setCallbacks({
       onRoomCreated: (roomCode: string, hostColor: PieceColor, timeControlIdx: number) => {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
         this.onlineIsWaitingFriend = true;
         this.onlineIsMatching = false;
         this.onlineCreatedRoomCode = roomCode;
@@ -1378,19 +1423,30 @@ struct Index {
       },
       onMatchWaiting: (waitingCount: number, _timeControlIdx: number) => {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
         this.onlineIsWaitingFriend = false;
         this.onlineIsMatching = true;
         this.onlineMatchingCount = waitingCount;
+        this.onlineErrorText = '';
+      },
+      onMatchFound: (_roomId: string, opponentName: string) => {
+        this.onlineIsMatching = false;
+        this.onlineIsWaitingFriend = false;
+        this.onlineIsConnecting = true;
+        this.onlineConnectingHint = `已匹配 ${opponentName}，正在进入房间…`;
         this.onlineErrorText = '';
       },
       onMatchStarted: (info: OnlineMatchStartInfo) => {
         this.startOnlineMatchFromInfo(info);
       },
       onMoveReceived: (uci: string, ply: number, whiteTimeMs: number, blackTimeMs: number) => {
+        if (this.gameMode !== 'online') {
+          return;
+        }
         this.applyRemoteLanMove(uci, ply, whiteTimeMs, blackTimeMs);
       },
       onDrawOfferReceived: (senderColor: PieceColor) => {
-        if (!this.isRemoteMode() || this.isMatchEnded()) {
+        if (this.gameMode !== 'online' || this.isMatchEnded()) {
           return;
         }
         this.drawOfferFromColor = senderColor;
@@ -1400,7 +1456,7 @@ struct Index {
       },
       onDrawReplyReceived: (accepted: boolean) => {
         this.lanDrawOfferSent = false;
-        if (!this.isRemoteMode() || this.isMatchEnded()) {
+        if (this.gameMode !== 'online' || this.isMatchEnded()) {
           return;
         }
         if (accepted) {
@@ -1417,7 +1473,7 @@ struct Index {
         }
       },
       onResignReceived: (senderColor: PieceColor) => {
-        if (!this.isRemoteMode() || this.isMatchEnded()) {
+        if (this.gameMode !== 'online' || this.isMatchEnded()) {
           return;
         }
         this.cancelAllEngineTasks();
@@ -1430,13 +1486,21 @@ struct Index {
         this.showResultSheet = true;
       },
       onTimeoutReceived: (loserColor: PieceColor) => {
-        if (!this.isRemoteMode() || this.isMatchEnded()) {
+        if (this.gameMode !== 'online' || this.isMatchEnded()) {
           return;
         }
         this.handleTimeout(loserColor, false);
       },
       onRematchOfferReceived: (swapColors: boolean) => {
-        if (!this.isRemoteMode() || this.lanDisconnected) {
+        if (this.gameMode !== 'online' || this.lanDisconnected || !this.isMatchEnded()) {
+          return;
+        }
+        // 双方几乎同时点击再来一局时，仅由房主单边确认并广播 rematch_reply，彻底消除双重置竞态
+        if (this.lanRematchSent) {
+          if (onlineChessService.getRole() === 'host') {
+            this.lanRematchSwapColors = swapColors;
+            this.respondLanRematch(true);
+          }
           return;
         }
         this.lanRematchSwapColors = swapColors;
@@ -1451,8 +1515,9 @@ struct Index {
         whiteTimeMs: number,
         blackTimeMs: number
       ) => {
+        const wasWaitingRematch = this.lanRematchSent;
         this.lanRematchSent = false;
-        if (this.gameMode !== 'online') {
+        if (this.gameMode !== 'online' || (!this.isMatchEnded() && !wasWaitingRematch)) {
           return;
         }
         if (accepted) {
@@ -1475,10 +1540,13 @@ struct Index {
         }
       },
       onLatencyUpdated: (rttMs: number) => {
-        this.lanRttMs = rttMs;
+        if (this.gameMode === 'online') {
+          this.lanRttMs = rttMs;
+        }
       },
       onDisconnected: (reason: string) => {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
         this.onlineIsWaitingFriend = false;
         this.onlineIsMatching = false;
         this.onlineCreatedRoomCode = '';
@@ -1498,6 +1566,7 @@ struct Index {
       },
       onError: (msg: string) => {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
         this.onlineIsWaitingFriend = false;
         this.onlineIsMatching = false;
         this.onlineCreatedRoomCode = '';
@@ -1509,13 +1578,17 @@ struct Index {
   private openOnlineLobby(): void {
     this.onlineErrorText = '';
     this.onlineIsConnecting = false;
+    this.onlineConnectingHint = '';
     this.onlineIsWaitingFriend = false;
     this.onlineIsMatching = false;
     this.onlineCreatedRoomCode = '';
     this.showOnlineLobby = true;
     this.syncStatusBarColor();
-    if (this.onlineServerUrl.trim().length > 0) {
-      this.checkOnlineServerHealth(this.onlineServerUrl);
+    // 离线同步校验系统华为账号状态，防止系统侧已退出或切换账号
+    accountService.verifyHuaweiSessionIfNeeded().catch(() => {});
+    const savedUrl = appSettingsService.getOnlineServerUrl();
+    if (savedUrl.length > 0) {
+      this.checkOnlineServerHealth(savedUrl);
     }
   }
 
@@ -1524,11 +1597,15 @@ struct Index {
       this.cancelOnlinePending();
     }
     this.onlineErrorText = '';
+    this.onlineConnectingHint = '';
     this.showOnlineLobby = false;
     this.syncStatusBarColor();
   }
 
   private handleHuaweiSignIn(): void {
+    if (this.onlineIsSigningIn) {
+      return;
+    }
     const ctx = this.getHostAbilityContext();
     if (!ctx) {
       this.onlineErrorText = '无法获取应用上下文，请重试';
@@ -1563,16 +1640,30 @@ struct Index {
   }
 
   private checkOnlineServerHealth(rawUrl: string): void {
+    const token = ++this.onlineHealthCheckToken;
     this.onlineIsCheckingServer = true;
     onlineChessService.checkServerHealth(rawUrl).then((res: OnlineHealthCheckResult) => {
+      if (token !== this.onlineHealthCheckToken) {
+        return;
+      }
       this.onlineIsCheckingServer = false;
       this.onlineServerStatusOk = res.ok;
       this.onlineServerStatusText = res.ok ? `● ${res.message}` : `○ ${res.message}`;
     }).catch(() => {
+      if (token !== this.onlineHealthCheckToken) {
+        return;
+      }
       this.onlineIsCheckingServer = false;
       this.onlineServerStatusOk = false;
       this.onlineServerStatusText = '○ 服务器测速失败';
     });
+  }
+
+  private handleSaveOnlineServerSilent(rawUrl: string): void {
+    const normalized = normalizeOnlineServerUrl(rawUrl);
+    if (normalized) {
+      appSettingsService.setOnlineServerUrl(normalized.httpBase);
+    }
   }
 
   private handleSaveAndTestOnlineServer(rawUrl: string): void {
@@ -1591,19 +1682,24 @@ struct Index {
   private handleCreateFriendRoom(hostColor: PieceColor, timeControlIdx: number): void {
     this.onlineErrorText = '';
     this.onlineIsConnecting = true;
-    const uid = this.accountUserId || accountService.signInAsGuest().userId;
+    this.onlineConnectingHint = '正在创建好友房间…';
+    const uid = accountService.getUserId() || accountService.signInAsGuest().userId;
+    const serverUrl = appSettingsService.getOnlineServerUrl();
+    const nickname = appSettingsService.getPlayerNickname();
     onlineChessService.createFriendRoom(
-      this.onlineServerUrl,
+      serverUrl,
       uid,
-      this.playerNickname,
+      nickname,
       hostColor,
       timeControlIdx
     ).then((ok: boolean) => {
       if (!ok) {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
       }
     }).catch(() => {
       this.onlineIsConnecting = false;
+      this.onlineConnectingHint = '';
       this.onlineErrorText = '创建好友房间失败，请检查服务器地址';
     });
   }
@@ -1611,18 +1707,23 @@ struct Index {
   private handleJoinFriendRoom(roomCode: string): void {
     this.onlineErrorText = '';
     this.onlineIsConnecting = true;
-    const uid = this.accountUserId || accountService.signInAsGuest().userId;
+    this.onlineConnectingHint = '正在加入好友房间…';
+    const uid = accountService.getUserId() || accountService.signInAsGuest().userId;
+    const serverUrl = appSettingsService.getOnlineServerUrl();
+    const nickname = appSettingsService.getPlayerNickname();
     onlineChessService.joinFriendRoom(
-      this.onlineServerUrl,
+      serverUrl,
       uid,
-      this.playerNickname,
+      nickname,
       roomCode
     ).then((ok: boolean) => {
       if (!ok) {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
       }
     }).catch(() => {
       this.onlineIsConnecting = false;
+      this.onlineConnectingHint = '';
       this.onlineErrorText = '加入好友房间失败，请检查房间码与网络';
     });
   }
@@ -1630,24 +1731,30 @@ struct Index {
   private handleStartQuickMatch(timeControlIdx: number): void {
     this.onlineErrorText = '';
     this.onlineIsConnecting = true;
-    const uid = this.accountUserId || accountService.signInAsGuest().userId;
+    this.onlineConnectingHint = '正在连接匹配队列…';
+    const uid = accountService.getUserId() || accountService.signInAsGuest().userId;
+    const serverUrl = appSettingsService.getOnlineServerUrl();
+    const nickname = appSettingsService.getPlayerNickname();
     onlineChessService.startQuickMatch(
-      this.onlineServerUrl,
+      serverUrl,
       uid,
-      this.playerNickname,
+      nickname,
       timeControlIdx
     ).then((ok: boolean) => {
       if (!ok) {
         this.onlineIsConnecting = false;
+        this.onlineConnectingHint = '';
       }
     }).catch(() => {
       this.onlineIsConnecting = false;
+      this.onlineConnectingHint = '';
       this.onlineErrorText = '发起在线匹配失败，请检查服务器地址';
     });
   }
 
   private cancelOnlinePending(): void {
     this.onlineIsConnecting = false;
+    this.onlineConnectingHint = '';
     this.onlineIsWaitingFriend = false;
     this.onlineIsMatching = false;
     this.onlineCreatedRoomCode = '';
@@ -1655,6 +1762,7 @@ struct Index {
   }
 
   private startOnlineMatchFromInfo(info: OnlineMatchStartInfo): void {
+    lanChessService.disconnectAll(false).catch(() => {});
     this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
@@ -1666,14 +1774,16 @@ struct Index {
     this.lanOpponentName = info.opponentName;
     this.lanTimeControlIdx = Math.max(0, Math.min(TIME_CONTROL_PRESETS.length - 1, info.timeControlIdx));
     this.lanRoomId = info.roomId;
-    this.lanPeerAddress = this.onlineServerUrl;
+    this.lanPeerAddress = appSettingsService.getOnlineServerUrl();
     this.lanRttMs = 0;
+    this.remoteOpponentZeroMs = 0;
     this.lanDisconnected = false;
     this.lanDisconnectReason = '';
     this.lanDrawOfferSent = false;
     this.lanRematchSent = false;
     this.showLanRematchDialog = false;
     this.onlineIsConnecting = false;
+    this.onlineConnectingHint = '';
     this.onlineIsWaitingFriend = false;
     this.onlineIsMatching = false;
     this.onlineCreatedRoomCode = '';
@@ -1745,6 +1855,9 @@ struct Index {
         this.startLanMatchFromInfo(info);
       },
       onMoveReceived: (uci: string, ply: number, whiteTimeMs: number, blackTimeMs: number) => {
+        if (this.gameMode !== 'lan') {
+          return;
+        }
         this.applyRemoteLanMove(uci, ply, whiteTimeMs, blackTimeMs);
       },
       onDrawOfferReceived: (senderColor: PieceColor) => {
@@ -1794,7 +1907,14 @@ struct Index {
         this.handleTimeout(loserColor, false);
       },
       onRematchOfferReceived: (swapColors: boolean) => {
-        if (this.gameMode !== 'lan' || this.lanDisconnected) {
+        if (this.gameMode !== 'lan' || this.lanDisconnected || !this.isMatchEnded()) {
+          return;
+        }
+        if (this.lanRematchSent) {
+          if (lanChessService.getRole() === 'host') {
+            this.lanRematchSwapColors = swapColors;
+            this.respondLanRematch(true);
+          }
           return;
         }
         this.lanRematchSwapColors = swapColors;
@@ -1809,8 +1929,9 @@ struct Index {
         whiteTimeMs: number,
         blackTimeMs: number
       ) => {
+        const wasWaitingRematch = this.lanRematchSent;
         this.lanRematchSent = false;
-        if (this.gameMode !== 'lan') {
+        if (this.gameMode !== 'lan' || (!this.isMatchEnded() && !wasWaitingRematch)) {
           return;
         }
         if (accepted) {
@@ -1833,7 +1954,9 @@ struct Index {
         }
       },
       onLatencyUpdated: (rttMs: number) => {
-        this.lanRttMs = rttMs;
+        if (this.gameMode === 'lan') {
+          this.lanRttMs = rttMs;
+        }
       },
       onDisconnected: (reason: string) => {
         this.lanIsHosting = false;
@@ -1938,6 +2061,7 @@ struct Index {
   }
 
   private startLanMatchFromInfo(info: LanMatchStartInfo): void {
+    onlineChessService.disconnectAll(false).catch(() => {});
     this.cancelAllEngineTasks();
     this.stopClock();
     this.clearPuzzleTimer();
@@ -1950,6 +2074,7 @@ struct Index {
     this.lanRoomId = info.roomId;
     this.lanPeerAddress = info.peerAddress;
     this.lanRttMs = 0;
+    this.remoteOpponentZeroMs = 0;
     this.lanDisconnected = false;
     this.lanDisconnectReason = '';
     this.lanDrawOfferSent = false;
@@ -2013,6 +2138,9 @@ struct Index {
     if (!this.isRemoteMode() || this.currentScreen !== 'game' || this.isMatchEnded()) {
       return;
     }
+    if (this.engine.getTurn() === this.lanLocalColor) {
+      return;
+    }
     if (ply >= 0 && ply !== this.moveHistory.length + 1) {
       return;
     }
@@ -2024,6 +2152,7 @@ struct Index {
     if (this.replayPly >= 0) {
       this.replayPly = -1;
     }
+    this.remoteOpponentZeroMs = 0;
     this.lanDrawOfferSent = false;
     this.selectedSquare = undefined;
     this.legalTargets = [];
@@ -2034,6 +2163,9 @@ struct Index {
       this.blackTimeMs = Math.max(0, blackTimeMs);
       this.lastClockTickMs = Date.now();
     }
+    if (this.engine.isGameOver()) {
+      this.clearInteractiveMatchOverlays();
+    }
     this.moveAnimSeq++;
     this.syncFromEngine();
   }
@@ -2043,8 +2175,9 @@ struct Index {
       return;
     }
     if (this.lanDisconnected) {
-      this.showResultSheet = false;
-      if (this.gameMode === 'online') {
+      const targetMode = this.gameMode;
+      this.returnHome();
+      if (targetMode === 'online') {
         this.openOnlineLobby();
       } else {
         this.openLanLobby();
@@ -2090,6 +2223,7 @@ struct Index {
     }
     const effectiveHumanColor: PieceColor = overrideHumanColor ?? this.humanColor;
     this.cancelAllEngineTasks();
+    this.disconnectActiveRemoteSessions();
     stockfishService.startNewGame();
     gameSessionService.clearSession();
     this.stopClock();
@@ -3342,17 +3476,27 @@ struct Index {
       ];
     }
     if (this.isRemoteMode()) {
-      return [
+      const remoteActions: GlassDockAction[] = [
         { id: 'flip_board', symbol: '⇅', label: '翻转' },
         {
           id: 'match_actions',
           symbol: '⚑',
           label: '和/认输',
           active: this.showMatchActionsSheet
-        },
-        { id: 'lan_leave', symbol: '✕', label: '离开' },
-        { id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet }
+        }
       ];
+      if (this.isMatchEnded()) {
+        remoteActions.push({
+          id: 'reset',
+          symbol: this.lanRematchSent ? '◌' : '↻',
+          label: this.lanDisconnected ? '大厅' : '再战',
+          active: true,
+          disabled: this.lanRematchSent
+        });
+      }
+      remoteActions.push({ id: 'lan_leave', symbol: '✕', label: '离开' });
+      remoteActions.push({ id: 'settings', symbol: '⋯', label: '设定', active: this.showSettingsSheet });
+      return remoteActions;
     }
     const isFace = this.tabletopOrientation === 'face_to_face';
     return [
@@ -3638,6 +3782,7 @@ struct Index {
           createdRoomTimeIdx: this.onlineCreatedRoomTimeIdx,
           isMatching: this.onlineIsMatching,
           matchingCount: this.onlineMatchingCount,
+          connectingHint: this.onlineConnectingHint,
           errorMessage: this.onlineErrorText,
           onClose: () => {
             this.closeOnlineLobby();
@@ -3654,8 +3799,14 @@ struct Index {
           onNicknameChange: (name: string) => {
             appSettingsService.setPlayerNickname(name);
           },
+          onSaveServerUrl: (url: string) => {
+            this.handleSaveOnlineServerSilent(url);
+          },
           onSaveAndTestServer: (url: string) => {
             this.handleSaveAndTestOnlineServer(url);
+          },
+          onClearError: () => {
+            this.onlineErrorText = '';
           },
           onCreateFriendRoom: (hostColor: PieceColor, timeControlIdx: number) => {
             this.handleCreateFriendRoom(hostColor, timeControlIdx);
@@ -5291,6 +5442,18 @@ struct Index {
                       this.boardVersion++;
                       this.persistCurrentGameSession(true);
                       this.showSettingsSheet = false;
+                    }
+                  })
+                } else if (this.isRemoteMode()) {
+                  SpringPillButton({
+                    label: '离开联机房间',
+                    styleVariant: 'glass',
+                    btnHeight: 44,
+                    fontSizeVp: 13,
+                    themeMode: this.themeMode,
+                    onAction: () => {
+                      this.showSettingsSheet = false;
+                      this.returnHome();
                     }
                   })
                 } else {
@@ -7116,7 +7279,7 @@ struct Index {
       return true;
     }
     if (this.showDrawOfferDialog) {
-      this.showDrawOfferDialog = false;
+      this.declineDrawOffer();
       return true;
     }
     if (this.showMatchActionsSheet) {

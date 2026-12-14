@@ -10,14 +10,31 @@ import { URL } from 'node:url';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const TIME_CONTROL_INITIAL_SEC = [0, 180, 300, 600];
 const ROOM_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const ROOM_DIGITS = '23456789';
+const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MATCH_STALE_MS = 25000;
+const MAX_WS_PAYLOAD_BYTES = 1048576;
 
 function generateRoomCode() {
-  const bytes = crypto.randomBytes(6);
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += ROOM_ALPHABET.charAt(bytes[i] % ROOM_ALPHABET.length);
+  const bytes = crypto.randomBytes(8);
+  const chars = [
+    ROOM_DIGITS.charAt(bytes[0] % ROOM_DIGITS.length),
+    ROOM_LETTERS.charAt(bytes[1] % ROOM_LETTERS.length)
+  ];
+  for (let i = 2; i < 6; i++) {
+    chars.push(ROOM_ALPHABET.charAt(bytes[i] % ROOM_ALPHABET.length));
   }
-  return out;
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[6 + (i % 2)] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+function randomHostColor() {
+  return (crypto.randomBytes(1)[0] & 1) === 0 ? 'w' : 'b';
 }
 
 function clampTimeIdx(raw) {
@@ -37,12 +54,15 @@ function sanitizeName(raw, fallback) {
 }
 
 /**
- * 极简 RFC6455 服务端 WebSocket 连接封装（支持完整帧掩码解包、16/64 位长度、Ping/Pong 与优雅关闭）
+ * 极简 RFC6455 服务端 WebSocket 连接封装（支持完整帧掩码解包、分片帧重组、16/64 位长度、Ping/Pong 与优雅关闭）
  */
 class SimpleWsSocket {
   constructor(netSocket) {
     this.netSocket = netSocket;
     this.buffer = Buffer.alloc(0);
+    this.fragChunks = [];
+    this.fragTotalBytes = 0;
+    this.fragOpcode = 0;
     this.closed = false;
     this.onMessage = null;
     this.onClose = null;
@@ -57,6 +77,8 @@ class SimpleWsSocket {
       return;
     }
     this.closed = true;
+    this.fragChunks = [];
+    this.fragTotalBytes = 0;
     if (this.onClose) {
       this.onClose();
     }
@@ -67,6 +89,7 @@ class SimpleWsSocket {
     while (this.buffer.length >= 2) {
       const b0 = this.buffer[0];
       const b1 = this.buffer[1];
+      const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0F;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7F;
@@ -79,7 +102,7 @@ class SimpleWsSocket {
       } else if (payloadLen === 127) {
         if (this.buffer.length < 10) return;
         const bigLen = this.buffer.readBigUInt64BE(2);
-        if (bigLen > 1048576n) {
+        if (bigLen > BigInt(MAX_WS_PAYLOAD_BYTES)) {
           this.close(1009, 'message_too_large');
           return;
         }
@@ -111,15 +134,47 @@ class SimpleWsSocket {
         this._sendRawFrame(0x0A, payload);
         continue;
       }
-      if (opcode === 0x01 && this.onMessage) {
-        this.onMessage(payload.toString('utf8'));
+      if (opcode === 0x0A) {
+        continue;
+      }
+
+      if (opcode === 0x01 || opcode === 0x02) {
+        if (fin) {
+          this.fragChunks = [];
+          this.fragTotalBytes = 0;
+          this.fragOpcode = 0;
+          if (opcode === 0x01 && this.onMessage) {
+            this.onMessage(payload.toString('utf8'));
+          }
+        } else {
+          this.fragOpcode = opcode;
+          this.fragChunks = [payload];
+          this.fragTotalBytes = payload.length;
+        }
+      } else if (opcode === 0x00 && this.fragOpcode !== 0) {
+        this.fragTotalBytes += payload.length;
+        if (this.fragTotalBytes > MAX_WS_PAYLOAD_BYTES) {
+          this.close(1009, 'message_too_large');
+          return;
+        }
+        this.fragChunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this.fragChunks);
+          const origOpcode = this.fragOpcode;
+          this.fragChunks = [];
+          this.fragTotalBytes = 0;
+          this.fragOpcode = 0;
+          if (origOpcode === 0x01 && this.onMessage) {
+            this.onMessage(full.toString('utf8'));
+          }
+        }
       }
     }
   }
 
   _sendRawFrame(opcode, payloadBuf) {
     if (this.closed || this.netSocket.destroyed) {
-      return;
+      return false;
     }
     const len = payloadBuf.length;
     let header;
@@ -138,24 +193,29 @@ class SimpleWsSocket {
     }
     try {
       this.netSocket.write(Buffer.concat([header, payloadBuf]));
+      return true;
     } catch (_err) {
       this._handleClosed();
+      return false;
     }
   }
 
   sendJson(obj) {
-    this.sendText(JSON.stringify(obj));
+    return this.sendText(JSON.stringify(obj));
   }
 
   sendText(text) {
-    this._sendRawFrame(0x01, Buffer.from(text, 'utf8'));
+    return this._sendRawFrame(0x01, Buffer.from(text, 'utf8'));
   }
 
   close(code = 1000, reason = '') {
     if (this.closed) {
       return;
     }
-    const reasonBuf = Buffer.from(reason, 'utf8');
+    let reasonBuf = Buffer.from(String(reason ?? ''), 'utf8');
+    if (reasonBuf.length > 123) {
+      reasonBuf = reasonBuf.subarray(0, 123);
+    }
     const payload = Buffer.alloc(2 + reasonBuf.length);
     payload.writeUInt16BE(code, 0);
     reasonBuf.copy(payload, 2);
@@ -168,13 +228,29 @@ class SimpleWsSocket {
       this.onClose();
     }
   }
+
+  closeAfterFlush(code = 1000, reason = '', delayMs = 120) {
+    setTimeout(() => {
+      this.close(code, reason);
+    }, delayMs);
+  }
 }
 
 export function createAtelierOnlineServer() {
-  /** @type {Map<string, { config: any, peers: Array<{ ws: SimpleWsSocket, seat: string, userId: string, name: string, color: string }> }>} */
+  /** @type {Map<string, { config: any, peers: Array<{ ws: SimpleWsSocket, seat: string, userId: string, name: string, color: string, leaveNotified: boolean }> }>} */
   const rooms = new Map();
-  /** @type {Array<{ ws: SimpleWsSocket, userId: string, name: string, timeControlIdx: number, joinedAtMs: number }>} */
+  /** @type {Array<{ ws: SimpleWsSocket, userId: string, name: string, timeControlIdx: number, joinedAtMs: number, lastSeenMs: number }>} */
   const matchQueue = [];
+
+  function generateUniqueRoomCode() {
+    for (let i = 0; i < 16; i++) {
+      const candidate = generateRoomCode();
+      if (!rooms.has(candidate)) {
+        return candidate;
+      }
+    }
+    return generateRoomCode();
+  }
 
   function upgradeToWs(req, netSocket, head) {
     const key = req.headers['sec-websocket-key'];
@@ -201,24 +277,32 @@ export function createAtelierOnlineServer() {
     const userId = (url.searchParams.get('userId') ?? '').trim() || `anon_${generateRoomCode()}`;
     const name = sanitizeName(url.searchParams.get('name'), '格弈棋手');
     const timeControlIdx = clampTimeIdx(url.searchParams.get('timeControlIdx'));
+    const now = Date.now();
 
-    // 清理已断开条目
+    // 清理已断开、超时无心跳或同 userId 重复排队的陈旧条目
     for (let i = matchQueue.length - 1; i >= 0; i--) {
-      if (matchQueue[i].ws.closed) {
+      const item = matchQueue[i];
+      if (item.ws.closed || (now - item.lastSeenMs > MATCH_STALE_MS) || item.userId === userId) {
         matchQueue.splice(i, 1);
+        if (!item.ws.closed) {
+          item.ws.close(1000, item.userId === userId ? 'replaced' : 'stale_timeout');
+        }
       }
     }
 
-    const peerIdx = matchQueue.findIndex(
-      (item) => item.timeControlIdx === timeControlIdx && item.userId !== userId
-    );
-
-    if (peerIdx >= 0) {
+    // 逐一寻找健康可写的同档位对手，避免把活人匹配给死连接
+    while (true) {
+      const peerIdx = matchQueue.findIndex(
+        (item) => item.timeControlIdx === timeControlIdx && item.userId !== userId
+      );
+      if (peerIdx < 0) {
+        break;
+      }
       const peer = matchQueue.splice(peerIdx, 1)[0];
-      const roomId = generateRoomCode();
-      const hostColor = (Date.now() % 2 === 0) ? 'w' : 'b';
+      const roomId = generateUniqueRoomCode();
+      const hostColor = randomHostColor();
 
-      peer.ws.sendJson({
+      const peerSent = peer.ws.sendJson({
         t: 'matched',
         roomId,
         seat: 'host',
@@ -226,6 +310,11 @@ export function createAtelierOnlineServer() {
         timeControlIdx,
         opponentName: name
       });
+      if (!peerSent) {
+        peer.ws.close(1011, 'peer_send_failed');
+        continue;
+      }
+
       ws.sendJson({
         t: 'matched',
         roomId,
@@ -234,17 +323,18 @@ export function createAtelierOnlineServer() {
         timeControlIdx,
         opponentName: peer.name
       });
-      peer.ws.close(1000, 'matched');
-      ws.close(1000, 'matched');
+      peer.ws.closeAfterFlush(1000, 'matched');
+      ws.closeAfterFlush(1000, 'matched');
       return;
     }
 
-    const entry = { ws, userId, name, timeControlIdx, joinedAtMs: Date.now() };
+    const entry = { ws, userId, name, timeControlIdx, joinedAtMs: now, lastSeenMs: now };
     matchQueue.push(entry);
     const waitingCount = matchQueue.filter((i) => i.timeControlIdx === timeControlIdx).length;
     ws.sendJson({ t: 'match_waiting', timeControlIdx, waitingCount });
 
     ws.onMessage = (text) => {
+      entry.lastSeenMs = Date.now();
       try {
         const msg = JSON.parse(text);
         if (msg.t === 'ping') {
@@ -267,11 +357,11 @@ export function createAtelierOnlineServer() {
     const action = url.searchParams.get('action') ?? 'create';
     let roomId = (url.searchParams.get('code') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (action === 'create' && roomId.length !== 6) {
-      roomId = generateRoomCode();
+      roomId = generateUniqueRoomCode();
     }
     if (roomId.length !== 6) {
       ws.sendJson({ t: 'error', reason: '无效的 6 位房间码' });
-      ws.close(4000, 'invalid_code');
+      ws.closeAfterFlush(4000, 'invalid_code');
       return;
     }
 
@@ -282,18 +372,35 @@ export function createAtelierOnlineServer() {
     const reqSeat = url.searchParams.get('seat') === 'guest' ? 'guest' : 'host';
 
     let room = rooms.get(roomId);
-    if (action === 'join' && (!room || room.peers.length === 0)) {
-      ws.sendJson({ t: 'error', reason: `房间 #${roomId} 不存在或已关闭` });
-      ws.close(4004, 'room_not_found');
+    if (action === 'create' && room && room.peers.length > 0) {
+      ws.sendJson({ t: 'error', reason: '房间号已被占用，请重试创建' });
+      ws.closeAfterFlush(4010, 'room_conflict');
       return;
+    }
+    if (action === 'join') {
+      if (!room || room.peers.length === 0) {
+        ws.sendJson({ t: 'error', reason: `房间 #${roomId} 不存在或已关闭` });
+        ws.closeAfterFlush(4004, 'room_not_found');
+        return;
+      }
+      if (room.config.started) {
+        ws.sendJson({ t: 'error', reason: `房间 #${roomId} 已开始对局或已结束` });
+        ws.closeAfterFlush(4009, 'room_started');
+        return;
+      }
     }
     if (room && room.peers.length >= 2) {
       ws.sendJson({ t: 'error', reason: `房间 #${roomId} 已满，正在对局中` });
-      ws.close(4009, 'room_full');
+      ws.closeAfterFlush(4009, 'room_full');
+      return;
+    }
+    if (action === 'match_join' && room && room.config.started) {
+      ws.sendJson({ t: 'error', reason: `对局房间 #${roomId} 已失效，请重新匹配` });
+      ws.closeAfterFlush(4009, 'room_started');
       return;
     }
 
-    if (action === 'create' || (action === 'match_join' && !room)) {
+    if (action === 'create' || (action === 'match_join' && (!room || room.peers.length === 0))) {
       room = {
         config: {
           roomId,
@@ -308,10 +415,19 @@ export function createAtelierOnlineServer() {
     }
 
     const seat = action === 'create' ? 'host' : (action === 'join' ? 'guest' : reqSeat);
+    if (room.peers.length === 1) {
+      const existingPeer = room.peers[0];
+      if (existingPeer.seat === seat || existingPeer.userId === userId) {
+        ws.sendJson({ t: 'error', reason: '不能重复加入同一对局房间' });
+        ws.closeAfterFlush(4011, 'duplicate_seat');
+        return;
+      }
+    }
+
     const color = seat === 'host'
       ? room.config.hostColor
       : (room.config.hostColor === 'w' ? 'b' : 'w');
-    const peerObj = { ws, seat, userId, name, color };
+    const peerObj = { ws, seat, userId, name, color, leaveNotified: false };
     room.peers.push(peerObj);
 
     ws.onMessage = (text) => {
@@ -328,12 +444,16 @@ export function createAtelierOnlineServer() {
       if (msg.t === 'rematch_reply' && msg.accepted === true && (msg.hostColor === 'w' || msg.hostColor === 'b')) {
         room.config.hostColor = msg.hostColor;
       }
+      if (msg.t === 'leave') {
+        peerObj.leaveNotified = true;
+      }
       for (const other of room.peers) {
         if (other.ws !== ws) {
           other.ws.sendText(text);
         }
       }
       if (msg.t === 'leave') {
+        room.config.started = true;
         ws.close(1000, 'leave');
       }
     };
@@ -343,11 +463,15 @@ export function createAtelierOnlineServer() {
       if (idx >= 0) {
         room.peers.splice(idx, 1);
       }
-      for (const other of room.peers) {
-        other.ws.sendJson({ t: 'leave', reason: '对手已离开房间' });
+      if (!peerObj.leaveNotified) {
+        for (const other of room.peers) {
+          other.ws.sendJson({ t: 'leave', reason: '对手已离开房间' });
+        }
       }
       if (room.peers.length === 0) {
         rooms.delete(roomId);
+      } else {
+        room.config.started = true;
       }
     };
 

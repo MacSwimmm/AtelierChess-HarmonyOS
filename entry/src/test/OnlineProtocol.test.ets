@@ -50,6 +50,8 @@ export default function onlineProtocolTest() {
       expect(extractOnlineRoomCode(invite)).assertEqual('K7M9P2');
 
       expect(extractOnlineRoomCode('快来下棋 房间码：ab34cd')).assertEqual('AB34CD');
+      expect(extractOnlineRoomCode('快来下棋 房间码：# K7M-9P2')).assertEqual('K7M9P2');
+      expect(extractOnlineRoomCode('房间码：KMNPQR')).assertEqual('KMNPQR');
       expect(extractOnlineRoomCode('没有房间码')).assertEqual('');
       expect(extractOnlineRoomCode('12345')).assertEqual('');
     });
@@ -95,6 +97,8 @@ export default function onlineProtocolTest() {
       expect(formatAccountKitError(1001502012).indexOf('取消') >= 0).assertTrue();
       expect(formatAccountKitError(1001502001).indexOf('系统') >= 0).assertTrue();
       expect(formatAccountKitError(1001500001).indexOf('AGC') >= 0).assertTrue();
+      expect(formatAccountKitError(1001502003).indexOf('client_id') >= 0).assertTrue();
+      expect(formatAccountKitError(1001502009).indexOf('AGC') >= 0).assertTrue();
     });
   });
 }

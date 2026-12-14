@@ -138,9 +138,37 @@ async function runTests() {
     const missing = await openWs(`${baseWs}/ws/room?action=join&code=ZZZZ99&userId=hw_x&name=测试`);
     const notFoundErr = await missing.nextMsg();
     assert.equal(notFoundErr.t, 'error');
-    console.log('PASS [4/4] Non-existent room rejection');
+    console.log('PASS [4/6] Non-existent room rejection');
 
-    console.log('\nALL 4 SERVER INTEGRATION TESTS PASSED!');
+    // 5. 已开局房间中一方离开后，禁止陌生人再加入该残局房间
+    const h5 = await openWs(`${baseWs}/ws/room?action=create&userId=hw_h5&name=房主5&hostColor=w&timeControlIdx=0`);
+    const c5 = await h5.nextMsg();
+    assert.equal(c5.t, 'room_created');
+    assert.ok(/\d/.test(c5.roomId) && /[A-Z]/.test(c5.roomId), 'room code should contain digit and letter');
+    const g5 = await openWs(`${baseWs}/ws/room?action=join&code=${c5.roomId}&userId=hw_g5&name=客机5`);
+    await Promise.all([h5.nextMsg(), g5.nextMsg()]);
+    h5.ws.close();
+    const leave5 = await g5.nextMsg();
+    assert.equal(leave5.t, 'leave');
+    const lateJoiner = await openWs(`${baseWs}/ws/room?action=join&code=${c5.roomId}&userId=hw_late&name=迟到者`);
+    const startedErr = await lateJoiner.nextMsg();
+    assert.equal(startedErr.t, 'error');
+    g5.ws.close();
+    console.log('PASS [5/6] Ended/started room rejects late joiner');
+
+    // 6. 同一 userId 重复进入匹配队列时自动顶替旧连接，不产生幽灵计数
+    const dup1 = await openWs(`${baseWs}/ws/match?userId=hw_same&name=同号1&timeControlIdx=3`);
+    const w1 = await dup1.nextMsg();
+    assert.equal(w1.t, 'match_waiting');
+    assert.equal(w1.waitingCount, 1);
+    const dup2 = await openWs(`${baseWs}/ws/match?userId=hw_same&name=同号2&timeControlIdx=3`);
+    const w2 = await dup2.nextMsg();
+    assert.equal(w2.t, 'match_waiting');
+    assert.equal(w2.waitingCount, 1);
+    dup2.ws.close();
+    console.log('PASS [6/6] Duplicate userId matchmaking eviction');
+
+    console.log('\nALL 6 SERVER INTEGRATION TESTS PASSED!');
   } finally {
     server.close();
   }

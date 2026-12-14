@@ -16,6 +16,7 @@ interface RoomSocketAttachment {
   userId: string;
   name: string;
   color: PieceColor;
+  leaveNotified?: boolean;
 }
 
 interface MatchSocketAttachment {
@@ -23,6 +24,7 @@ interface MatchSocketAttachment {
   name: string;
   timeControlIdx: number;
   joinedAtMs: number;
+  lastSeenMs: number;
 }
 
 interface RoomConfig {
@@ -35,15 +37,33 @@ interface RoomConfig {
 
 const TIME_CONTROL_INITIAL_SEC: number[] = [0, 180, 300, 600];
 const ROOM_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const ROOM_DIGITS = '23456789';
+const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MATCH_STALE_MS = 25000;
 
 function generateRoomCode(): string {
-  const bytes = new Uint8Array(6);
+  const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += ROOM_ALPHABET.charAt(bytes[i] % ROOM_ALPHABET.length);
+  const chars: string[] = [
+    ROOM_DIGITS.charAt(bytes[0] % ROOM_DIGITS.length),
+    ROOM_LETTERS.charAt(bytes[1] % ROOM_LETTERS.length)
+  ];
+  for (let i = 2; i < 6; i++) {
+    chars.push(ROOM_ALPHABET.charAt(bytes[i] % ROOM_ALPHABET.length));
   }
-  return out;
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[6 + (i % 2)] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+function randomHostColor(): PieceColor {
+  const b = new Uint8Array(1);
+  crypto.getRandomValues(b);
+  return (b[0] & 1) === 0 ? 'w' : 'b';
 }
 
 function clampTimeIdx(raw: string | null): number {
@@ -141,6 +161,7 @@ export class MatchmakingHub implements DurableObject {
     const userId = (url.searchParams.get('userId') ?? '').trim() || `anon_${generateRoomCode()}`;
     const name = sanitizeName(url.searchParams.get('name'), '格弈棋手');
     const timeControlIdx = clampTimeIdx(url.searchParams.get('timeControlIdx'));
+    const now = Date.now();
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -150,14 +171,15 @@ export class MatchmakingHub implements DurableObject {
       userId,
       name,
       timeControlIdx,
-      joinedAtMs: Date.now()
+      joinedAtMs: now,
+      lastSeenMs: now
     };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
 
-    // 尝试立即在同棋钟队列中匹配一名等待中的对手
+    // 清理同 userId 的陈旧重连及长时间无心跳的幽灵连接，并搜寻健康的同档位对手
     const allSockets = this.ctx.getWebSockets();
-    let matchedPeer: WebSocket | undefined = undefined;
+    const candidates: Array<{ ws: WebSocket; meta: MatchSocketAttachment }> = [];
     let sameBucketCount = 0;
 
     for (const ws of allSockets) {
@@ -165,22 +187,41 @@ export class MatchmakingHub implements DurableObject {
         continue;
       }
       const peerMeta = ws.deserializeAttachment() as MatchSocketAttachment | null;
-      if (!peerMeta || peerMeta.timeControlIdx !== timeControlIdx) {
+      if (!peerMeta) {
+        try {
+          ws.close(1000, 'invalid_meta');
+        } catch (_err) {}
         continue;
       }
-      sameBucketCount++;
-      if (!matchedPeer && peerMeta.userId !== userId) {
-        matchedPeer = ws;
+      const lastSeen = typeof peerMeta.lastSeenMs === 'number' ? peerMeta.lastSeenMs : peerMeta.joinedAtMs;
+      if (now - lastSeen > MATCH_STALE_MS) {
+        try {
+          ws.close(1000, 'stale_timeout');
+        } catch (_err) {}
+        continue;
+      }
+      if (peerMeta.userId === userId) {
+        // 同一账号重入匹配队列：关闭旧连接防止幽灵排队
+        try {
+          ws.close(1000, 'replaced');
+        } catch (_err) {}
+        continue;
+      }
+      if (peerMeta.timeControlIdx === timeControlIdx) {
+        sameBucketCount++;
+        candidates.push({ ws, meta: peerMeta });
       }
     }
 
-    if (matchedPeer) {
-      const peerMeta = matchedPeer.deserializeAttachment() as MatchSocketAttachment;
+    // 按入队先后排序，逐一验证对手连接可写后再成局，避免把活人匹配给死连接
+    candidates.sort((a, b) => a.meta.joinedAtMs - b.meta.joinedAtMs);
+    let matched = false;
+    for (const candidate of candidates) {
       const roomId = generateRoomCode();
-      const hostColor: PieceColor = (Date.now() % 2 === 0) ? 'w' : 'b';
-
+      const hostColor = randomHostColor();
+      let peerDelivered = false;
       try {
-        matchedPeer.send(JSON.stringify({
+        candidate.ws.send(JSON.stringify({
           t: 'matched',
           roomId,
           seat: 'host',
@@ -188,7 +229,16 @@ export class MatchmakingHub implements DurableObject {
           timeControlIdx,
           opponentName: name
         }));
-      } catch (_err) {}
+        peerDelivered = true;
+      } catch (_err) {
+        try {
+          candidate.ws.close(1011, 'peer_send_failed');
+        } catch (_e) {}
+      }
+      if (!peerDelivered) {
+        sameBucketCount = Math.max(0, sameBucketCount - 1);
+        continue;
+      }
 
       try {
         server.send(JSON.stringify({
@@ -197,17 +247,21 @@ export class MatchmakingHub implements DurableObject {
           seat: 'guest',
           hostColor,
           timeControlIdx,
-          opponentName: peerMeta.name
+          opponentName: candidate.meta.name
         }));
       } catch (_err) {}
 
       try {
-        matchedPeer.close(1000, 'matched');
+        candidate.ws.close(1000, 'matched');
       } catch (_err) {}
       try {
         server.close(1000, 'matched');
       } catch (_err) {}
-    } else {
+      matched = true;
+      break;
+    }
+
+    if (!matched) {
       server.send(JSON.stringify({
         t: 'match_waiting',
         timeControlIdx,
@@ -224,6 +278,11 @@ export class MatchmakingHub implements DurableObject {
     }
     try {
       const msg = JSON.parse(message) as Record<string, unknown>;
+      const meta = ws.deserializeAttachment() as MatchSocketAttachment | null;
+      if (meta) {
+        meta.lastSeenMs = Date.now();
+        ws.serializeAttachment(meta);
+      }
       if (msg.t === 'ping') {
         ws.send(JSON.stringify({ t: 'pong', ts: typeof msg.ts === 'number' ? msg.ts : Date.now() }));
       } else if (msg.t === 'cancel_match') {
@@ -255,6 +314,14 @@ export class ChessRoom implements DurableObject {
     this.ctx = ctx;
   }
 
+  private rejectWithError(code: number, closeReason: string, message: string): Response {
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    pair[1].send(JSON.stringify({ t: 'error', reason: message }));
+    pair[1].close(code, closeReason);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket', { status: 426 });
@@ -271,23 +338,28 @@ export class ChessRoom implements DurableObject {
     const existingSockets = this.ctx.getWebSockets();
     let cfg = await this.ctx.storage.get<RoomConfig>('config');
 
-    if (action === 'join' && (!cfg || existingSockets.length === 0)) {
-      const pair = new WebSocketPair();
-      this.ctx.acceptWebSocket(pair[1]);
-      pair[1].send(JSON.stringify({ t: 'error', reason: `房间 #${roomId} 不存在或已关闭` }));
-      pair[1].close(4004, 'room_not_found');
-      return new Response(null, { status: 101, webSocket: pair[0] });
+    if (action === 'create' && existingSockets.length > 0) {
+      return this.rejectWithError(4010, 'room_conflict', '房间号已被占用，请重试创建');
+    }
+
+    if (action === 'join') {
+      if (!cfg || existingSockets.length === 0) {
+        return this.rejectWithError(4004, 'room_not_found', `房间 #${roomId} 不存在或已关闭`);
+      }
+      if (cfg.started) {
+        return this.rejectWithError(4009, 'room_started', `房间 #${roomId} 已开始对局或已结束`);
+      }
     }
 
     if (existingSockets.length >= 2) {
-      const pair = new WebSocketPair();
-      this.ctx.acceptWebSocket(pair[1]);
-      pair[1].send(JSON.stringify({ t: 'error', reason: `房间 #${roomId} 已满，正在对局中` }));
-      pair[1].close(4009, 'room_full');
-      return new Response(null, { status: 101, webSocket: pair[0] });
+      return this.rejectWithError(4009, 'room_full', `房间 #${roomId} 已满，正在对局中`);
     }
 
-    if (action === 'create' || (action === 'match_join' && !cfg)) {
+    if (action === 'match_join' && cfg && cfg.started) {
+      return this.rejectWithError(4009, 'room_started', `对局房间 #${roomId} 已失效，请重新匹配`);
+    }
+
+    if (action === 'create' || (action === 'match_join' && (!cfg || existingSockets.length === 0))) {
       cfg = {
         roomId,
         hostColor: reqHostColor,
@@ -302,6 +374,14 @@ export class ChessRoom implements DurableObject {
     const seat: 'host' | 'guest' = action === 'create'
       ? 'host'
       : (action === 'join' ? 'guest' : reqSeat);
+
+    if (existingSockets.length === 1) {
+      const existingMeta = existingSockets[0].deserializeAttachment() as RoomSocketAttachment | null;
+      if (existingMeta && (existingMeta.seat === seat || existingMeta.userId === userId)) {
+        return this.rejectWithError(4011, 'duplicate_seat', '不能重复加入同一对局房间');
+      }
+    }
+
     const color: PieceColor = seat === 'host'
       ? activeCfg.hostColor
       : (activeCfg.hostColor === 'w' ? 'b' : 'w');
@@ -310,7 +390,7 @@ export class ChessRoom implements DurableObject {
     const client = pair[0];
     const server = pair[1];
 
-    const attachment: RoomSocketAttachment = { seat, userId, name, color };
+    const attachment: RoomSocketAttachment = { seat, userId, name, color, leaveNotified: false };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
 
@@ -394,6 +474,14 @@ export class ChessRoom implements DurableObject {
       }
     }
 
+    if (msg.t === 'leave') {
+      const meta = ws.deserializeAttachment() as RoomSocketAttachment | null;
+      if (meta) {
+        meta.leaveNotified = true;
+        ws.serializeAttachment(meta);
+      }
+    }
+
     // 转发给同房间另一位棋手
     const peers = this.ctx.getWebSockets();
     for (const peer of peers) {
@@ -405,6 +493,11 @@ export class ChessRoom implements DurableObject {
     }
 
     if (msg.t === 'leave') {
+      const cfg = await this.ctx.storage.get<RoomConfig>('config');
+      if (cfg && !cfg.started) {
+        cfg.started = true;
+        await this.ctx.storage.put('config', cfg);
+      }
       try {
         ws.close(1000, 'leave');
       } catch (_err) {}
@@ -412,14 +505,24 @@ export class ChessRoom implements DurableObject {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    const meta = ws.deserializeAttachment() as RoomSocketAttachment | null;
+    const alreadyNotified = meta?.leaveNotified === true;
     const remaining = this.ctx.getWebSockets().filter((s) => s !== ws);
-    for (const peer of remaining) {
-      try {
-        peer.send(JSON.stringify({ t: 'leave', reason: '对手已离开房间' }));
-      } catch (_err) {}
+    if (!alreadyNotified) {
+      for (const peer of remaining) {
+        try {
+          peer.send(JSON.stringify({ t: 'leave', reason: '对手已离开房间' }));
+        } catch (_err) {}
+      }
     }
     if (remaining.length === 0) {
       await this.ctx.storage.delete('config');
+    } else {
+      const cfg = await this.ctx.storage.get<RoomConfig>('config');
+      if (cfg && !cfg.started) {
+        cfg.started = true;
+        await this.ctx.storage.put('config', cfg);
+      }
     }
   }
 

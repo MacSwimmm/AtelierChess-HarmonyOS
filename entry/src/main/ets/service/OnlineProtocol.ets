@@ -86,7 +86,7 @@ const VALID_ONLINE_TYPES: string[] = [
  * - "atelier-chess.xxx.workers.dev"（自动补 wss:// / https://）
  */
 export function normalizeOnlineServerUrl(raw: string): NormalizedServerEndpoints | undefined {
-  let trimmed = raw.trim().replace(/：/g, ':').replace(/\/+$/, '');
+  let trimmed = raw.trim().replace(/：/g, ':').replace(/。/g, '.').replace(/\/+$/, '');
   if (trimmed.length === 0) {
     return undefined;
   }
@@ -157,10 +157,13 @@ export function normalizeOnlineServerUrl(raw: string): NormalizedServerEndpoints
  */
 export function extractOnlineRoomCode(raw: string): string {
   const upper = raw.toUpperCase();
-  // 先匹配带 # 或“房间码”后的 6 位码
-  const labeled = /(?:房间码|ROOM|CODE|#)\s*[:：#]?\s*([A-Z0-9]{6})/.exec(upper);
+  // 先匹配带 # 或“房间码”后的 6 位码（兼容 "房间码：#K7M9P2"、"房间码：# K7M9P2"、"房间码：K7M-9P2"）
+  const labeled = /(?:房间码|ROOM|CODE|#)\s*[:：#\s]*([A-Z0-9]{3}[\s\-_]?[A-Z0-9]{3})/.exec(upper);
   if (labeled && labeled[1]) {
-    return labeled[1];
+    const cleaned = labeled[1].replace(/[\s\-_]/g, '');
+    if (/^[A-Z0-9]{6}$/.test(cleaned)) {
+      return cleaned;
+    }
   }
   // 去掉空格、横线与 # 后若恰好 6 位直接返回
   const compact = upper.replace(/[\s\-_#]/g, '');

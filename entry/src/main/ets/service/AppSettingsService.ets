@@ -40,7 +40,7 @@ export const KEY_PUZZLE_HINT_ENABLED = 'puzzleHintEnabled';
 export const KEY_PLAYER_NICKNAME = 'playerNickname';
 export const DEFAULT_PLAYER_NICKNAME = '格弈棋手';
 export const KEY_ONLINE_SERVER_URL = 'onlineServerUrl';
-export const DEFAULT_ONLINE_SERVER_URL = '';
+export const DEFAULT_ONLINE_SERVER_URL = 'https://chess.atelierchess.dpdns.org';
 
 class AppSettingsService {
   private prefStore: preferences.Preferences | undefined = undefined;
@@ -139,7 +139,8 @@ class AppSettingsService {
       const nickname: string = this.sanitizeNickname(rawNickname);
 
       const rawServerUrl = store.getSync(KEY_ONLINE_SERVER_URL, DEFAULT_ONLINE_SERVER_URL) as string;
-      const serverUrl: string = typeof rawServerUrl === 'string' ? rawServerUrl.trim() : '';
+      const trimmedServerUrl: string = typeof rawServerUrl === 'string' ? rawServerUrl.trim() : '';
+      const serverUrl: string = trimmedServerUrl.length > 0 ? trimmedServerUrl : DEFAULT_ONLINE_SERVER_URL;
 
       AppStorage.setOrCreate<ThemePreference>(KEY_THEME_PREFERENCE, pref);
       AppStorage.setOrCreate<ThemeMode>(KEY_EFFECTIVE_THEME, this.resolveEffectiveTheme(pref));
@@ -308,11 +309,13 @@ class AppSettingsService {
   }
 
   getOnlineServerUrl(): string {
-    return (AppStorage.get<string>(KEY_ONLINE_SERVER_URL) ?? '').trim();
+    const val = (AppStorage.get<string>(KEY_ONLINE_SERVER_URL) ?? '').trim();
+    return val.length > 0 ? val : DEFAULT_ONLINE_SERVER_URL;
   }
 
   setOnlineServerUrl(url: string): void {
-    const clean = (typeof url === 'string' ? url : '').trim();
+    const trimmed = (typeof url === 'string' ? url : '').trim();
+    const clean = trimmed.length > 0 ? trimmed : DEFAULT_ONLINE_SERVER_URL;
     AppStorage.setOrCreate<string>(KEY_ONLINE_SERVER_URL, clean);
     this.persistValue(KEY_ONLINE_SERVER_URL, clean);
   }

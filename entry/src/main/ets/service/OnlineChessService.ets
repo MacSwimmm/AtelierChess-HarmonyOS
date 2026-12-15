@@ -21,8 +21,8 @@ const LOG_DOMAIN = 0x3210;
 const LOG_TAG = 'AtelierOnline';
 const HEARTBEAT_INTERVAL_MS: number = 5000;
 const HEARTBEAT_TIMEOUT_MS: number = 20000;
-const CONNECT_TIMEOUT_MS: number = 10000;
-const MATCH_JOIN_TIMEOUT_MS: number = 12000;
+const CONNECT_TIMEOUT_MS: number = 15000;
+const MATCH_JOIN_TIMEOUT_MS: number = 15000;
 const RECONNECT_DELAYS_MS: number[] = [800, 2000, 3500, 5000];
 
 export type OnlinePhase = 'idle' | 'connecting' | 'waiting_friend' | 'matching' | 'playing' | 'reconnecting';
@@ -173,6 +173,7 @@ class OnlineChessService {
 
   /**
    * 探测公网/本地联机服务器的 /health 状态与延迟
+   * 公网 HTTPS 默认优先 IPv4（规避国内校园网/家用路由器 IPv6 路由黑洞导致的 5s 假超时），失败后自动回退双栈默认策略
    */
   async checkServerHealth(rawServerUrl: string): Promise<OnlineHealthCheckResult> {
     const endpoints = normalizeOnlineServerUrl(rawServerUrl);
@@ -185,13 +186,32 @@ class OnlineChessService {
       };
     }
 
+    const isPublicHttps = endpoints.httpBase.startsWith('https://');
+    if (isPublicHttps) {
+      const v4Res = await this.probeHealthOnce(endpoints.httpBase, http.AddressFamily.ONLY_V4, 8000);
+      if (v4Res.ok) {
+        return v4Res;
+      }
+      // 兼容纯 IPv6 网络环境：IPv4 探测未通时自动回退系统双栈默认解析
+      const fallbackRes = await this.probeHealthOnce(endpoints.httpBase, http.AddressFamily.DEFAULT, 8000);
+      return fallbackRes.ok ? fallbackRes : v4Res;
+    }
+    return this.probeHealthOnce(endpoints.httpBase, http.AddressFamily.DEFAULT, 8000);
+  }
+
+  private async probeHealthOnce(
+    httpBase: string,
+    family: http.AddressFamily,
+    timeoutMs: number
+  ): Promise<OnlineHealthCheckResult> {
     const startMs = Date.now();
     const req = http.createHttp();
     try {
-      const res = await req.request(`${endpoints.httpBase}/health`, {
+      const res = await req.request(`${httpBase}/health`, {
         method: http.RequestMethod.GET,
-        connectTimeout: 6000,
-        readTimeout: 6000,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+        addressFamily: family,
         expectDataType: http.HttpDataType.STRING
       });
       const rtt = Math.max(1, Date.now() - startMs);
@@ -215,6 +235,8 @@ class OnlineChessService {
     } catch (err) {
       const biz = err as BusinessError;
       const code = typeof biz?.code === 'number' ? biz.code : undefined;
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'health probe failed family=%{public}s code=%{public}d',
+        String(family), code ?? -1);
       return {
         ok: false,
         rttMs: 0,

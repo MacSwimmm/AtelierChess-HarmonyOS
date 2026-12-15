@@ -2,6 +2,10 @@ name = "atelier-chess-online"
 main = "src/worker.ts"
 compatibility_date = "2026-01-01"
 
+routes = [
+  { pattern = "chess.atelierchess.dpdns.org", custom_domain = true }
+]
+
 [durable_objects]
 bindings = [
   { name = "MATCHMAKING_HUB", class_name = "MatchmakingHub" },

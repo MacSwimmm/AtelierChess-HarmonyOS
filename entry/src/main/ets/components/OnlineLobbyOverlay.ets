@@ -16,6 +16,7 @@ import {
   ThemeMode
 } from '../model/AtelierTheme';
 import { AccountProviderType } from '../service/AccountService';
+import { DEFAULT_ONLINE_SERVER_URL } from '../service/AppSettingsService';
 import { feedbackService } from '../service/FeedbackService';
 import {
   buildFriendInviteText,
@@ -877,10 +878,27 @@ export struct OnlineLobbyOverlay {
                     })
                   }
                   .layoutWeight(1)
+
+                  if (DEFAULT_ONLINE_SERVER_URL.length > 0 && this.serverUrlInput.trim() !== DEFAULT_ONLINE_SERVER_URL) {
+                    SpringPillButton({
+                      label: '恢复默认',
+                      styleVariant: 'glass',
+                      btnHeight: 38,
+                      fontSizeVp: 12,
+                      themeMode: this.themeMode,
+                      onAction: () => {
+                        if (!this.isCheckingServer) {
+                          this.localValidationError = '';
+                          this.serverUrlInput = DEFAULT_ONLINE_SERVER_URL;
+                          this.onSaveAndTestServer(DEFAULT_ONLINE_SERVER_URL);
+                        }
+                      }
+                    })
+                  }
                 }
                 .width('100%')
 
-                Text('提示：支持填写 HTTPS / WSS 公网联机地址或局域网自建节点（IP:端口），保存后即可自动测速连接。')
+                Text('默认已接入免费官方联机节点（国内直连），如需切换自建或局域网调试节点可在此修改。')
                   .fontSize(10.5)
                   .lineHeight(16)
                   .fontColor(this.t().inkSubtle)

@@ -2,7 +2,7 @@
 
 **应用名称**：Atelier Chess · 格弈  
 **包名**：`com.macswimmm.atelierchess`  
-**最后更新日期**：2026-12-13
+**最后更新日期**：2026-12-15
 
 ## 1. 数据收集声明
 
@@ -25,7 +25,7 @@
 | 权限 | 用途说明 | 是否必需 |
 | --- | --- | --- |
 | `ohos.permission.VIBRATE` | 落子与按钮按压的触感震动反馈（可在设置页随时关闭） | 可选功能 |
-| `ohos.permission.INTERNET` | 1）向 Lichess 公开免登录 API（`https://lichess.org/api/puzzle/*`）发起只读 HTTPS GET 请求以同步每日一题；2）用于**局域网联机（LAN P2P）**在同一 Wi-Fi 或手机热点下直连另一台设备；3）用于**公网在线联机**连接用户配置的 WebSocket 对局服务器（如 Cloudflare Workers）转发棋步与棋钟状态，以及调起鸿蒙系统级 **Account Kit（华为账号登录）** 获取脱敏身份标识（OpenID / UnionID，不收集手机号或短信验证码）。 | 可选功能 |
+| `ohos.permission.INTERNET` | 1）向 Lichess 公开免登录 API（`https://lichess.org/api/puzzle/*`）发起只读 HTTPS GET 请求以同步每日一题；2）用于**局域网联机（LAN P2P）**在同一 Wi-Fi 或手机热点下直连另一台设备；3）用于**公网在线联机**连接内置免费直连节点（`https://chess.atelierchess.dpdns.org`）或用户自定义的 WebSocket 对局服务器，仅实时中转棋步、棋钟与对局控制信令（不在云端持久化存储个人战绩或历史棋谱）；以及调起鸿蒙系统级 **Account Kit（华为账号登录）** 获取脱敏匿名身份标识（OpenID / UnionID，不收集手机号或短信验证码）。 | 可选功能 |
 | `ohos.permission.GET_NETWORK_INFO` | 仅在打开「局域网联机」大厅时读取本机当前 Wi-Fi/局域网私有 IPv4 地址，用于在房主页面展示直连地址，绝不上传至任何外部服务器。 | 可选功能 |
 
 ## 4. 第三方服务

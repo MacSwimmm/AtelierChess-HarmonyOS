@@ -2,7 +2,7 @@
 
 本文档记录 **Atelier Chess · 格弈**（HarmonyOS NEXT / API 26）的所有重要变更，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 
-## [0.8.0] - 2026-12-14（公测里程碑）
+## [0.8.0] - 2026-12-15（公测里程碑）
 
 ### 新增（Added）
 - **Apple 风格极简纯白手写开屏动画**：
@@ -10,7 +10,7 @@
 - **华为账号登录（Account Kit，免短信验证码）**：
   - 新增 `AccountService.ets`，原生集成 `@kit.AccountKit`（`HuaweiIDProvider` + `LoginWithHuaweiIDRequest`，含设备能力检查、`client_id` 前置校验、防重复拉起并发锁、CSRF `state` 校验、`nonce` 防重放、`PS256` 及 `getHuaweiIDState` 系统账号状态离线校验），个人开发者免费可用、零短信费用；同步内置「游客快速体验」无缝兜底。
 - **公网在线联机（6 位好友房间码 + 实时快速匹配）**：
-  - 新增 `server/` 免费公网联机后端：支持 **Cloudflare Workers + SQLite Durable Objects**（免费版 ¥0/月，WebSocket Hibernation API）与零第三方依赖的 `Node.js` 本地/自建服务双模运行，附 6 项端到端服务端集成测试（`server/test/server.test.mjs` 全通过）。
+  - 新增 `server/` 免费公网联机后端：支持 **Cloudflare Workers + SQLite Durable Objects**（免费版 ¥0/月，WebSocket Hibernation API）与零第三方依赖的 `Node.js` 本地/自建服务双模运行，附 9 项端到端服务端集成测试（`server/test/server.test.mjs` 全通过）。
   - 新增客户端 `OnlineProtocol.ets`、`OnlineChessService.ets` 与双主题液态玻璃大厅 `OnlineLobbyOverlay.ets`：支持一键复制/智能识别微信邀请口令中的 6 位房间码、按棋钟档位实时快速匹配、服务器地址界面内免重编配置与 `/health` 一键测速。
   - 首页底部升级为对称 2×2 液态玻璃架构网格（`同机双人 | 残局研习` + `在线联机 | 局域网联机`），对弈舞台完整适配 `'online'` 模式（自动翻转、实时 `ms` 延迟、棋钟同步、远程提和/认输/互换黑白再战、赛后 Stockfish 分析与实名 PGN 导出）。
 - **零服务器局域网联机对弈（LAN P2P）**：
@@ -19,7 +19,7 @@
 ### 修复与加固（Fixed & Hardened）
 - **公网联机与登录全链路加固**：客户端新增 10s 建连握手超时、12s 匹配入房超时、20s 心跳断线检测、前台切回即刻探活、发送失败保护与 **25 秒宽限期自动指数退避重连 + 漏步/棋钟快照同步（`reconnect` / `resync`）**；大厅输入框未点保存时自动同步落盘，对局状态机完全隔离旧会话；双端服务端（Cloudflare Workers & Node.js）补齐防幽灵匹配、已开局房间拒绝迟入、同账号重入挤下线、原身份校验重连、单帧 8 KB 上限、消息白名单、单连接限流及 RFC6455 分片帧支持（9 / 9 服务端集成测试全过）。
 - **每日一题与「仅最优解」全链路修复**：修复棋盘飞行动画层拦截回吃点击的问题；「仅最优解」支持等效将杀与 Stockfish 等效最优着法核验；修复选题竞态锁死、Lichess FEN / 易位 UCI / 50 步半回合计数归零及 `p41` 闪将校验。
-- **发版文案与版本收口**：将登录报错与联机大厅提示润色为面向普通玩家的友好文案（保留 `hilog` 工程诊断日志）；配置华为 AGC `client_id` 与国内免代理直连公网节点 `https://chess.atelierchess.dpdns.org` 开箱即用；统一版本号为 `0.8.0`（`versionCode: 1000800`），并更新 `obfuscation-rules.txt` 与 `RELEASE_CHECKLIST.md`。
+- **发版文案、双栈直连与真机终检**：将登录报错与联机大厅提示润色为面向普通玩家的友好文案（保留 `hilog` 工程诊断日志）；配置华为 AGC `client_id`（`6917624527480812508`）与国内免代理直连公网节点 `https://chess.atelierchess.dpdns.org` 开箱即用；健康探测升级为 IPv4 优先双栈自动回退并优化 WebSocket 建连超时；统一版本号为 `0.8.0`（`versionCode: 1000800`），并在 **HUAWEI Mate 70 Pro**（HarmonyOS 7.0.0，5G-A 零代理，Release 混淆包）完成华为账号一键登录、好友房跨网对局、断线 25 秒重连同步、`3+2` 快速匹配与 Stockfish 11 人机全链路实测。
 
 ---
 
